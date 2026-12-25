@@ -34,7 +34,6 @@ import { BootstrapTrustError, pullHostKey } from "./bootstrap.ts";
 import { Catalog } from "./catalog-contract.ts";
 import {
 	Cloud,
-	CloudError,
 	FIREWALL_LABEL,
 	FIREWALL_VERSION,
 	LABEL,
@@ -63,6 +62,13 @@ import {
 import { Target, Targets } from "./targets-contract.ts";
 import { probe } from "./connector.ts";
 import { keyed } from "@earendil-works/pi-roam/v1";
+
+import {
+	type CloudTransition,
+	ensureServer,
+	needsCloudCleanup,
+	removeServer,
+} from "./vm-lifecycle.ts";
 
 const Record = obj({
 	plan: Plan,
@@ -113,18 +119,6 @@ const Credentials = hcloud.document("connection", {
 	checkpointWhen: () => true,
 	initial: () => ({ secret: "", active: [] }),
 });
-
-type CloudTransition =
-	| { kind: "create-attempted" }
-	| { kind: "create-rejected" }
-	| { kind: "server-identified"; id: number }
-	| { kind: "confirmed-gone" };
-
-function rejectedCreate(error: unknown) {
-	return (
-		error instanceof CloudError && [400, 401, 403, 422].includes(error.status)
-	);
-}
 
 const OneVm = obj({ machine: VmId });
 export const Runtime = hcloud.local("runtime", {
@@ -418,34 +412,13 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				pool.value.bootstraps.get(machine)?.abort();
 				await reconnectMachine(machine, ctx);
 				await closeAgent(machine);
-				if (record.createAttempted || record.vm.serverId)
-					await cloud(machine, record, ctx, async (api) => {
-						const server = record.vm.serverId
-							? await api.get(record.vm.serverId)
-							: await api.find(record.vm.cloudName, record.owner);
-						if (server) {
-							if (server.labels[LABEL] !== record.owner)
-								throw new Error(
-									"Refusing to delete a server without this machine's ownership label.",
-								);
-							if (!record.vm.serverId)
-								await recordCloud(
-									machine,
-									{ kind: "server-identified", id: server.id },
-									ctx,
-								);
-							await api.delete(server, record.owner);
-							await api.waitGone(server.id);
-						}
-						// With no recorded ID, an earlier POST may have timed out before Hetzner committed it.
-						else if (!record.vm.serverId)
-							throw new Error(
-								"No matching server found yet. If a create timed out, check this name in Hetzner before removing the record or retrying cleanup.",
-							);
-						// Only forget a project binding after we know the server is gone.
-						await recordCloud(machine, { kind: "confirmed-gone" }, ctx);
-					});
-				else await recordCloud(machine, { kind: "confirmed-gone" }, ctx);
+				if (needsCloudCleanup(record)) {
+					await cloud(machine, record, ctx, (api) =>
+						removeServer(api, record, (transition) =>
+							recordCloud(machine, transition, ctx),
+						),
+					);
+				} else await recordCloud(machine, { kind: "confirmed-gone" }, ctx);
 			} catch (error) {
 				const detail =
 					error instanceof Error
@@ -546,45 +519,9 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 							"This VM cannot be provisioned in its current state.",
 						);
 					await status(machine, ctx, "provisioning");
-					let mayHaveServer = record.createAttempted || !!record.vm.serverId;
+					let mayHaveServer = needsCloudCleanup(record);
 					try {
 						const server = await cloud(machine, record, ctx, async (api) => {
-							const existing = record.vm.serverId
-								? await api.get(record.vm.serverId)
-								: await api.find(record.vm.cloudName, record.owner);
-							if (existing) {
-								mayHaveServer = true;
-								if (existing.labels[LABEL] !== record.owner)
-									throw new Error(
-										"Hetzner server does not belong to this VM entry.",
-									);
-								await recordCloud(
-									machine,
-									{ kind: "server-identified", id: existing.id },
-									ctx,
-								);
-								return existing;
-							}
-							// Recover an identified server by ID, never by submitting a replacement create.
-							if (record.vm.serverId)
-								throw new Error(
-									"Hetzner no longer lists the server for this entry. Use Destroy VM to remove it.",
-								);
-							const catalog = await api.catalog();
-							if (
-								!catalog.offers.some(
-									(offer) =>
-										offer.location === record.plan.location &&
-										offer.serverType === record.plan.serverType &&
-										offer.available,
-								)
-							) {
-								throw new Error(
-									"Hetzner no longer lists this server type as available and priced in this location. Choose another plan.",
-								);
-							}
-							await recordCloud(machine, { kind: "create-attempted" }, ctx);
-							mayHaveServer = true;
 							const create = (secret?: string) =>
 								api.create(
 									record.vm.cloudName,
@@ -593,29 +530,28 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 									record.publicKey,
 									secret,
 								);
-							let created: Awaited<ReturnType<Cloud["create"]>>;
-							try {
-								created = await (record.bootstrapToken
-									? withSecret(
-											secrets,
-											{ thing: machine, token: record.bootstrapToken },
-											(secret) => create(Buffer.from(secret).toString("ascii")),
-											ctx,
-										)
-									: create());
-							} catch (error) {
-								if (!record.createAttempted && rejectedCreate(error)) {
-									await recordCloud(machine, { kind: "create-rejected" }, ctx);
-									mayHaveServer = false;
-								}
-								throw error;
-							}
-							await recordCloud(
-								machine,
-								{ kind: "server-identified", id: created.id },
-								ctx,
+							return ensureServer(
+								api,
+								record,
+								() =>
+									record.bootstrapToken
+										? withSecret(
+												secrets,
+												{ thing: machine, token: record.bootstrapToken },
+												(secret) =>
+													create(Buffer.from(secret).toString("ascii")),
+												ctx,
+											)
+										: create(),
+								async (transition) => {
+									// Conservatively keep a retry visible if we found a server but its write fails.
+									if (transition.kind !== "create-rejected")
+										mayHaveServer = true;
+									await recordCloud(machine, transition, ctx);
+									if (transition.kind === "create-rejected")
+										mayHaveServer = false;
+								},
 							);
-							return created;
 						});
 						const ip = publicIp(server);
 						await change(machine, ctx, (draft) =>
