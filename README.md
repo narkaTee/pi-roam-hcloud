@@ -30,6 +30,7 @@ Use a workspace that you trust to have shell access to the VM. The API token isn
 npm ci
 npm run check
 npm test
+npm run test:page
 ```
 
 Live smoke test: use a dedicated test project in Hetzner, provision one VM as above, wait for automatic verification, open Files and a terminal, and run `whoami` and `uname -m` in both a terminal and a session tool. Confirm that TCP 48229 stops answering as soon as Pi marks the VM ready. Check that SSH still works and that other unsolicited inbound ports are blocked. Destroy the VM and confirm the server and public IP are gone. Automated tests don't use the live API.
