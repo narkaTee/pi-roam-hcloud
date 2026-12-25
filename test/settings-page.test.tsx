@@ -200,6 +200,33 @@ test("location filters the plans and shows resources and total prices before cre
 	assert.ok(on.screen.getByText("€7.35"));
 });
 
+test("Arm64 filters out x86 plans, clears the previous selection, and submits the selected CAX plan", async () => {
+	const on = await opened();
+	let state: MakeState<Plan> | undefined;
+	on.render(
+		<VmMake workspace={workspace} blocked={false} onState={(next) => { state = next; }} />,
+	);
+	await waitFor(() => assert.deepEqual(state, {
+		kind: "ready", input: { location: "fsn1", serverType: "cx23" },
+	}));
+	const architecture = await on.screen.findByRole("combobox", { name: "Architecture" });
+	await on.user.click(architecture);
+	await on.user.click(await on.screen.findByRole("option", { name: "Arm64 (AArch64)" }));
+	await waitFor(() => assert.equal(state?.kind, "missing"));
+	const serverType = on.screen.getByRole("combobox", { name: "Server type" });
+	await on.user.click(serverType);
+	assert.equal(on.screen.queryByRole("option", { name: /CX23/ }), null);
+	await on.user.click(await on.screen.findByRole("option", { name: /CAX11/ }));
+	await waitFor(() => assert.deepEqual(state, {
+		kind: "ready", input: { location: "fsn1", serverType: "cax11" },
+	}));
+	assert.ok(on.screen.getByText("€4.80"));
+	await on.user.click(on.screen.getByRole("combobox", { name: "Location" }));
+	await on.user.click(await on.screen.findByRole("option", { name: /Helsinki/ }));
+	await on.screen.findByText(/No priced Debian 13 plans for Arm64.*Try another location/);
+	await waitFor(() => assert.equal(state?.kind, "missing"));
+});
+
 test("manual SSH verification remains available inside the native disclosure", async () => {
 	const on = await opened();
 	on.render(<MachineView />);

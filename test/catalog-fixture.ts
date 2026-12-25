@@ -35,7 +35,10 @@ export const types: CloudType[] = [
 		id: 3,
 		name: "cax11",
 		architecture: "arm",
-		locations: [{ name: "hel1", available: false }],
+		locations: [
+			{ name: "fsn1", available: true },
+			{ name: "hel1", available: false },
+		],
 	},
 ];
 const rate = (location: string, hour: string, month: string) => ({
@@ -48,7 +51,7 @@ export const pricing: CloudPricing = {
 	server_types: [
 		{ id: 1, prices: [rate("fsn1", "0.0064", "3.99")] },
 		{ id: 2, prices: [rate("hel1", "0.011", "6.65")] },
-		{ id: 3, prices: [rate("hel1", "0.007", "4.20")] },
+		{ id: 3, prices: [rate("fsn1", "0.007", "4.20"), rate("hel1", "0.007", "4.20")] },
 	],
 	primary_ips: [
 		{

@@ -157,7 +157,16 @@ export function OfferDetails({
 					label={t("resources")}
 					value={t("hardware", offer.cores, offer.memory, offer.disk)}
 				/>
-				<ValueRow label={t("architecture")} value={offer.architecture} />
+				<ValueRow
+					label={t("architecture")}
+					value={
+						offer.architecture === "arm"
+							? t("armArchitecture")
+							: offer.architecture === "x86"
+								? t("x86Architecture")
+								: offer.architecture
+					}
+				/>
 				<ValueRow
 					label={t("cpuType")}
 					value={

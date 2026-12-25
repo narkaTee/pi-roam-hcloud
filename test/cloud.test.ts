@@ -116,9 +116,14 @@ test("catalog paginates and joins project prices, available plans, IPv4 and Debi
 		hourly: "0.0074",
 		monthly: "4.59",
 	});
-	assert.equal(
-		result.offers.find((offer) => offer.serverType === "cax11")?.available,
-		false,
+	assert.deepEqual(
+		result.offers.filter((offer) => offer.serverType === "cax11").map(
+			({ architecture, available, location }) => ({ architecture, available, location }),
+		),
+		[
+			{ architecture: "arm", available: true, location: "fsn1" },
+			{ architecture: "arm", available: false, location: "hel1" },
+		],
 	);
 });
 

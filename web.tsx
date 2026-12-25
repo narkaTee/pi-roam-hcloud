@@ -66,12 +66,25 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 	const owner = me?.kind === "person" && me.owner;
 	const query = useCatalog(owner);
 	const { catalog } = query;
+	const [architecture, setArchitecture] = useState("all");
 	const [locationChoice, setLocation] = useState(prefill?.location ?? "fsn1");
 	const [typeChoice, setServerType] = useState(prefill?.serverType ?? "cx23");
+	const architectureLabel = (value: string) =>
+		value === "arm"
+			? t("armArchitecture")
+			: value === "x86"
+				? t("x86Architecture")
+				: value;
 	const location =
 		catalog?.locations.find((row) => row.name === locationChoice)?.name ?? null;
-	const offers =
-		catalog?.offers.filter((offer) => offer.location === location) ?? [];
+	const matching =
+		catalog?.offers.filter(
+			(offer) => architecture === "all" || offer.architecture === architecture,
+		) ?? [];
+	const availableLocations = new Set(
+		matching.filter((offer) => offer.available).map((offer) => offer.location),
+	);
+	const offers = matching.filter((offer) => offer.location === location);
 	const picked = offers.find(
 		(offer) => offer.serverType === typeChoice && offer.available,
 	);
@@ -101,6 +114,24 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 			) : (
 				<>
 					<CatalogSelect
+						label={t("architecture")}
+						placeholder={t("allArchitectures")}
+						value={architecture}
+						disabled={blocked}
+						items={[
+							{ value: "all", label: t("allArchitectures") },
+							{ value: "arm", label: t("armArchitecture") },
+							{ value: "x86", label: t("x86Architecture") },
+						]}
+						onPick={(next) => {
+							if (next === architecture) return;
+							setArchitecture(next);
+							if (!picked || (next !== "all" && picked.architecture !== next)) {
+								setServerType("");
+							}
+						}}
+					/>
+					<CatalogSelect
 						label={t("location")}
 						placeholder={t("pickLocation")}
 						value={location}
@@ -108,6 +139,11 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 						items={catalog.locations.map(({ name, city, country }) => ({
 							value: name,
 							label: t("locationOption", city, country, name),
+							// Keep unavailable locations inspectable, including their disabled offers.
+							details:
+								architecture !== "all" && !availableLocations.has(name) ? (
+									<Text>{t("unavailable")}</Text>
+								) : undefined,
 						}))}
 						onPick={(next) => {
 							if (next !== location) {
@@ -127,6 +163,7 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 							disabled: !offer.available,
 							details: (
 								<>
+									<Text>{architectureLabel(offer.architecture)}</Text>
 									<Text>
 										{t("hardware", offer.cores, offer.memory, offer.disk)}
 									</Text>
@@ -143,8 +180,14 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 						}))}
 						onPick={setServerType}
 					/>
-					{location && !offers.some((offer) => offer.available) && (
-						<RowNote>{t("noOffers")}</RowNote>
+					{architecture !== "all" && !availableLocations.size ? (
+						<RowNote>{t("noArchitectureOffers", architectureLabel(architecture))}</RowNote>
+					) : location && !availableLocations.has(location) && (
+						<RowNote>
+							{architecture === "all"
+								? t("noOffers")
+								: t("noArchitectureOffersHere", architectureLabel(architecture))}
+						</RowNote>
 					)}
 					{picked && (
 						<OfferDetails offer={picked} currency={catalog.currency} />

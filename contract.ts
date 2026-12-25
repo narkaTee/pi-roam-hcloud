@@ -40,6 +40,10 @@ export const messages = hcloud.messages({
 		pickServerType: "Select a server type",
 		noOffers:
 			"No priced Debian 13 server types are currently available in this location.",
+		noArchitectureOffers: (architecture: string) =>
+			`No priced Debian 13 plans for ${architecture} are currently available in your project.`,
+		noArchitectureOffersHere: (architecture: string) =>
+			`No priced Debian 13 plans for ${architecture} are currently available here. Try another location.`,
 		quoteUnavailable:
 			"This saved plan is no longer listed with a price in this location.",
 		unavailable: "Currently unavailable",
@@ -49,6 +53,9 @@ export const messages = hcloud.messages({
 		hardware: (cpu: number, memory: number, disk: number) =>
 			`${cpu} vCPU · ${memory} GB RAM · ${disk} GB disk`,
 		architecture: "Architecture",
+		allArchitectures: "All architectures",
+		armArchitecture: "Arm64 (AArch64)",
+		x86Architecture: "x86-64 (AMD64)",
 		cpuType: "CPU type",
 		dedicatedCpu: "Dedicated",
 		sharedCpu: "Shared",
