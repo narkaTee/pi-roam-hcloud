@@ -121,7 +121,11 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 					return catalogData;
 				}
 				return url.pathname === "/v1/servers"
-					? Response.json({ servers: server ? [server] : [] })
+					? Response.json({
+							servers: server
+								? [{ ...server, public_net: { ipv4: { ip: "" } } }]
+								: [],
+						})
 					: server
 						? Response.json({ server })
 						: new Response(null, { status: 404 });
@@ -167,6 +171,14 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 			assert.equal(vm.vm.value.phase, "new");
 			await vm.provision(ctx);
 			assert.equal(vm.vm.value.phase, "error");
+			await vm.provision(ctx);
+			assert.equal(vm.vm.value.phase, "error");
+			assert.equal(
+				vm.vm.value.serverId,
+				42,
+				"remember a server even if it has no IP yet",
+			);
+			assert.match(vm.vm.value.detail, /public IPv4/);
 			await vm.provision(ctx);
 			assert.equal(vm.vm.value.phase, "verify");
 			assert.equal(vm.vm.value.ip, "127.0.0.1");

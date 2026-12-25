@@ -31,6 +31,7 @@ import {
 import { MachineSettingsExtras } from "@earendil-works/pi-roam/v1/web/environments";
 import { useRef, useState } from "react";
 import {
+	canProvision,
 	Connection,
 	messages,
 	type Plan,
@@ -187,12 +188,8 @@ export function VmSettings({
 	const [fingerprint, setFingerprint] = useState("");
 	const [confirmDestroy, setConfirmDestroy] = useState(false);
 	const busy = action.pending || confirmDestroy;
-	const canProvision =
-		manage &&
-		me?.kind === "person" &&
-		me.owner &&
-		!vm.serverId &&
-		["new", "provisioning", "error"].includes(vm.phase);
+	const showProvision =
+		manage && me?.kind === "person" && me.owner && canProvision(vm);
 	const canDestroy = manage && vm.phase !== "new";
 	const deletionFailed = vm.phase === "destroying" && !!vm.detail;
 	const entryOnly = vm.phase === "destroyed";
@@ -283,7 +280,7 @@ export function VmSettings({
 						) : (
 							<RowNote>{vm.detail}</RowNote>
 						))}
-					{canProvision && (
+					{showProvision && (
 						<>
 							<PlanQuote plan={plan} />
 							<RowNote>{t("provisionHint")}</RowNote>
@@ -296,7 +293,7 @@ export function VmSettings({
 										void action.run((ctx) => manage.provision(ctx))
 									}
 								>
-									{t("provision")}
+									{t(vm.serverId ? "resumeProvision" : "provision")}
 								</Button>
 							</Stack>
 						</>

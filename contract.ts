@@ -70,6 +70,7 @@ export const messages = hcloud.messages({
 		serverId: "Server ID",
 		cloudName: "Cloud server name",
 		provision: "Provision VM",
+		resumeProvision: "Resume provisioning",
 		provisionHint:
 			"Check price and availability in Hetzner Cloud first. Billing continues until the server is deleted.",
 		verify: "Verify and connect",
@@ -123,6 +124,13 @@ export const VmView = obj({
 	detail: str(),
 });
 export type VmView = Static<typeof VmView>;
+
+/** Provision also resumes an identified VM whose connection details were not yet available. */
+export function canProvision(vm: VmView): boolean {
+	return (
+		vm.phase === "new" || vm.phase === "provisioning" || vm.phase === "error"
+	);
+}
 
 export const Vm = hcloud.thing("vm", {
 	implements: Machine,

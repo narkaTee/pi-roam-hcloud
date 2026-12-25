@@ -42,6 +42,7 @@ import {
 } from "./cloud.ts";
 import {
 	ApiToken,
+	canProvision,
 	Connection,
 	Fingerprint,
 	messages,
@@ -112,6 +113,18 @@ const Credentials = hcloud.document("connection", {
 	checkpointWhen: () => true,
 	initial: () => ({ secret: "", active: [] }),
 });
+
+type CloudTransition =
+	| { kind: "create-attempted" }
+	| { kind: "create-rejected" }
+	| { kind: "server-identified"; id: number }
+	| { kind: "confirmed-gone" };
+
+function rejectedCreate(error: unknown) {
+	return (
+		error instanceof CloudError && [400, 401, 403, 422].includes(error.status)
+	);
+}
 
 const OneVm = obj({ machine: VmId });
 export const Runtime = hcloud.local("runtime", {
@@ -211,25 +224,34 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			}
 			return sharedCloud(ctx, use);
 		};
-		const markCreate = (
+		// Keep the cloud obligation and the token-rotation guard in the same transaction.
+		// A machine's UI phase alone never tells us whether Hetzner may still bill for it.
+		const recordCloud = (
 			machine: VmId,
-			record: Record,
-			attempted: boolean,
+			transition: CloudTransition,
 			ctx: Context,
 		) =>
 			self.tx(async (tx) => {
 				const row = await tx.draft(records, machine);
-				row.createAttempted = attempted;
-				if (!record.apiToken) {
+				const tracked =
+					transition.kind === "create-attempted" ||
+					transition.kind === "server-identified";
+				row.createAttempted = tracked;
+				if (transition.kind === "server-identified")
+					row.vm.serverId = transition.id;
+				if (transition.kind === "confirmed-gone") {
+					Object.assign(row.vm, { phase: "destroyed", detail: "" });
+				}
+				if (!row.apiToken) {
 					const shared = await tx.draft(credentials);
 					shared.active = shared.active.filter(
 						(entry) => entry.machine !== machine,
 					);
-					if (attempted)
+					if (tracked)
 						shared.active.push({
 							machine,
-							name: record.vm.cloudName,
-							owner: record.owner,
+							name: row.vm.cloudName,
+							owner: row.owner,
 						});
 				}
 			}, ctx);
@@ -396,20 +418,22 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				pool.value.bootstraps.get(machine)?.abort();
 				await reconnectMachine(machine, ctx);
 				await closeAgent(machine);
-				if (record.createAttempted)
+				if (record.createAttempted || record.vm.serverId)
 					await cloud(machine, record, ctx, async (api) => {
 						const server = record.vm.serverId
 							? await api.get(record.vm.serverId)
 							: await api.find(record.vm.cloudName, record.owner);
 						if (server) {
-							if (
-								record.vm.serverId === 0 &&
-								server.labels[LABEL] === record.owner
-							) {
-								await change(machine, ctx, (draft) => {
-									draft.vm.serverId = server.id;
-								});
-							}
+							if (server.labels[LABEL] !== record.owner)
+								throw new Error(
+									"Refusing to delete a server without this machine's ownership label.",
+								);
+							if (!record.vm.serverId)
+								await recordCloud(
+									machine,
+									{ kind: "server-identified", id: server.id },
+									ctx,
+								);
 							await api.delete(server, record.owner);
 							await api.waitGone(server.id);
 						}
@@ -419,8 +443,9 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 								"No matching server found yet. If a create timed out, check this name in Hetzner before removing the record or retrying cleanup.",
 							);
 						// Only forget a project binding after we know the server is gone.
-						await markCreate(machine, record, false, ctx);
+						await recordCloud(machine, { kind: "confirmed-gone" }, ctx);
 					});
+				else await recordCloud(machine, { kind: "confirmed-gone" }, ctx);
 			} catch (error) {
 				const detail =
 					error instanceof Error
@@ -429,7 +454,6 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				await status(machine, ctx, "destroying", detail);
 				throw error;
 			}
-			await status(machine, ctx, "destroyed");
 		};
 		return {
 			records,
@@ -517,51 +541,61 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			provision: ({ machine }, ctx) =>
 				serial(machine, async () => {
 					const record = await read(machine, ctx);
-					if (
-						!["new", "provisioning", "error"].includes(record.vm.phase) ||
-						record.vm.serverId
-					)
+					if (!canProvision(record.vm))
 						throw new Error(
 							"This VM cannot be provisioned in its current state.",
 						);
 					await status(machine, ctx, "provisioning");
-					let requested = false;
+					let mayHaveServer = record.createAttempted || !!record.vm.serverId;
 					try {
 						const server = await cloud(machine, record, ctx, async (api) => {
-							const existing = await api.find(
-								record.vm.cloudName,
-								record.owner,
-							);
-
-							if (!existing) {
-								const catalog = await api.catalog();
-								if (
-									!catalog.offers.some(
-										(offer) =>
-											offer.location === record.plan.location &&
-											offer.serverType === record.plan.serverType &&
-											offer.available,
-									)
-								) {
+							const existing = record.vm.serverId
+								? await api.get(record.vm.serverId)
+								: await api.find(record.vm.cloudName, record.owner);
+							if (existing) {
+								mayHaveServer = true;
+								if (existing.labels[LABEL] !== record.owner)
 									throw new Error(
-										"Hetzner no longer lists this server type as available and priced in this location. Choose another plan.",
+										"Hetzner server does not belong to this VM entry.",
 									);
-								}
+								await recordCloud(
+									machine,
+									{ kind: "server-identified", id: existing.id },
+									ctx,
+								);
+								return existing;
 							}
-
-							await markCreate(machine, record, true, ctx);
-							if (existing) return existing;
-							requested = true;
+							// Recover an identified server by ID, never by submitting a replacement create.
+							if (record.vm.serverId)
+								throw new Error(
+									"Hetzner no longer lists the server for this entry. Use Destroy VM to remove it.",
+								);
+							const catalog = await api.catalog();
+							if (
+								!catalog.offers.some(
+									(offer) =>
+										offer.location === record.plan.location &&
+										offer.serverType === record.plan.serverType &&
+										offer.available,
+								)
+							) {
+								throw new Error(
+									"Hetzner no longer lists this server type as available and priced in this location. Choose another plan.",
+								);
+							}
+							await recordCloud(machine, { kind: "create-attempted" }, ctx);
+							mayHaveServer = true;
+							const create = (secret?: string) =>
+								api.create(
+									record.vm.cloudName,
+									record.owner,
+									record.plan,
+									record.publicKey,
+									secret,
+								);
+							let created: Awaited<ReturnType<Cloud["create"]>>;
 							try {
-								const create = (secret?: string) =>
-									api.create(
-										record.vm.cloudName,
-										record.owner,
-										record.plan,
-										record.publicKey,
-										secret,
-									);
-								return await (record.bootstrapToken
+								created = await (record.bootstrapToken
 									? withSecret(
 											secrets,
 											{ thing: machine, token: record.bootstrapToken },
@@ -570,18 +604,18 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 										)
 									: create());
 							} catch (error) {
-								if (
-									!record.createAttempted &&
-									error instanceof CloudError &&
-									[400, 401, 403, 422].includes(error.status)
-								) {
-									await markCreate(machine, record, false, ctx);
+								if (!record.createAttempted && rejectedCreate(error)) {
+									await recordCloud(machine, { kind: "create-rejected" }, ctx);
+									mayHaveServer = false;
 								}
 								throw error;
 							}
-						});
-						await change(machine, ctx, (draft) => {
-							draft.vm.serverId = server.id;
+							await recordCloud(
+								machine,
+								{ kind: "server-identified", id: created.id },
+								ctx,
+							);
+							return created;
 						});
 						const ip = publicIp(server);
 						await change(machine, ctx, (draft) =>
@@ -596,15 +630,9 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 						);
 						if (record.bootstrapToken) autoConnect(machine);
 					} catch (error) {
-						// A definitive 4xx can be shown as a rejected create. An ambiguous result keeps the reconciliation record.
-						const definitive =
-							!record.createAttempted &&
-							(!requested ||
-								(error instanceof CloudError &&
-									[400, 401, 403, 422].includes(error.status)));
 						await change(machine, ctx, (draft) => {
 							Object.assign(draft.vm, {
-								phase: definitive ? "new" : "error",
+								phase: mayHaveServer ? "error" : "new",
 								detail:
 									error instanceof Error
 										? error.message
