@@ -12,8 +12,10 @@ import {
 	guestProgram,
 	guestUnit,
 	parseProof,
+	stopProof,
 } from "../bootstrap.ts";
 import { cloudInit } from "../cloud.ts";
+import { firewallRules, firewallUnit } from "../firewall.ts";
 
 const HOST_KEY =
 	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBfaQ7eW3ANzfjlqv2IKUKLDI4xJ5V1MTpa68aF5AAPY";
@@ -65,7 +67,30 @@ test("cloud-init prepares a sandboxed, time-limited listener but does not enable
 	assert.doesNotMatch(cloudInit(HOST_KEY), /pi-roam-bootstrap/);
 });
 
-test("the guest Python listener proves only its own public key", async () => {
+test("guest ingress is default-deny and bootstrap only opens a timed firewall element", () => {
+	assert.match(firewallRules, /hook input priority filter; policy drop/);
+	assert.match(firewallRules, /tcp dport 22 accept/);
+	assert.match(
+		firewallRules,
+		/tcp dport @bootstrap_ports accept\n    tcp dport 48229 drop/,
+	);
+	assert.doesNotMatch(firewallRules, /flush ruleset/);
+	assert.match(firewallUnit, /WantedBy=multi-user.target/);
+	assert.match(
+		guestUnit,
+		/ExecStartPre=\+.*bootstrap_ports \{ 48229 timeout 8m \}/,
+	);
+	assert.match(
+		guestUnit,
+		/ExecStopPost=-\+.*delete element.*bootstrap_ports \{ 48229 \}/,
+	);
+	assert.match(
+		cloudInit(HOST_KEY),
+		/systemctl enable --now pi-roam-firewall.service/,
+	);
+});
+
+test("the live Python listener proves its key and only stops for an authenticated request", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "prhc-bootstrap-test-"));
 	let child: ReturnType<typeof spawn> | undefined;
 	let closed: Promise<unknown> | undefined;
@@ -91,21 +116,37 @@ test("the guest Python listener proves only its own public key", async () => {
 		const [port] = await once(stream, "data", {
 			signal: AbortSignal.timeout(4_000),
 		});
-		const result = await new Promise<string>((resolve, reject) => {
-			const socket = createConnection({
-				host: "127.0.0.1",
-				port: Number(String(port).trim()),
-				signal: AbortSignal.timeout(4_000),
+		const request = (line: string) =>
+			new Promise<string>((resolve, reject) => {
+				const socket = createConnection({
+					host: "127.0.0.1",
+					port: Number(String(port).trim()),
+					signal: AbortSignal.timeout(4_000),
+				});
+				let reply = "";
+				socket.once("connect", () => socket.write(`${line}\n`));
+				socket.on("data", (value) => {
+					reply += String(value);
+				});
+				socket.once("end", () => resolve(reply));
+				socket.once("error", reject);
 			});
-			let reply = "";
-			socket.once("connect", () => socket.write(`${CHALLENGE}\n`));
-			socket.on("data", (value) => {
-				reply += String(value);
-			});
-			socket.once("end", () => resolve(reply));
-			socket.once("error", reject);
-		});
+
+		const result = await request(CHALLENGE);
 		assert.equal(parseProof(result, 42, CHALLENGE, SECRET), HOST_KEY);
+		const bogus = stopProof(42, HOST_KEY, randomBytes(32));
+		assert.equal(await request(`stop ${bogus.nonce} ${bogus.proof}`), "");
+		assert.equal(
+			parseProof(await request(CHALLENGE), 42, CHALLENGE, SECRET),
+			HOST_KEY,
+		);
+		const valid = stopProof(42, HOST_KEY, SECRET);
+		assert.equal(
+			await request(`stop ${valid.nonce} ${valid.proof}`),
+			"stopping\n",
+		);
+		assert.deepEqual(await closed, [0, null]);
+		await assert.rejects(request(CHALLENGE), { code: "ECONNREFUSED" });
 	} finally {
 		child?.kill();
 		await closed?.catch(() => {});

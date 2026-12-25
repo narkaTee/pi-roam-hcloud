@@ -40,6 +40,7 @@ export const VmView = obj({
 	),
 	serverId: int(),
 	auto: opt(bool()),
+	hardened: opt(bool()),
 	ip: str(),
 	cloudName: str(),
 	detail: str(),

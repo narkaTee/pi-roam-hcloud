@@ -31,7 +31,14 @@ import {
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { BootstrapTrustError, pullHostKey } from "./bootstrap.ts";
-import { Cloud, CloudError, LABEL, publicIp } from "./cloud.ts";
+import {
+	Cloud,
+	CloudError,
+	FIREWALL_LABEL,
+	FIREWALL_VERSION,
+	LABEL,
+	publicIp,
+} from "./cloud.ts";
 import {
 	ApiToken,
 	Connection,
@@ -49,6 +56,7 @@ import {
 	generateKey,
 	openAgent,
 	scanVerifiedKey,
+	stopBootstrap,
 } from "./ssh.ts";
 import { Target, Targets } from "./targets-contract.ts";
 import { probe } from "./connector.ts";
@@ -80,11 +88,11 @@ const defaults: Record = {
 const Records = hcloud.document("records", {
 	schema: Record,
 	keyed: true,
-	version: 2,
-	migrate: (old) => ({
-		...(old as Omit<Record, "bootstrapToken">),
-		bootstrapToken: "",
-	}),
+	version: 3,
+	migrate: (old) => {
+		const record = old as Omit<Record, "bootstrapToken"> & { bootstrapToken?: string };
+		return { ...record, bootstrapToken: record.bootstrapToken ?? "" };
+	},
 	persist: true,
 	initial: () => structuredClone(defaults),
 	checkpointWhen: () => true,
@@ -269,6 +277,15 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				const target = await prepared(machine, record, hostKey, ctx);
 				await checkBootstrap(target);
 				await probe(target, ctx);
+				if (record.vm.hardened && record.bootstrapToken) {
+					await withSecret(
+						secrets,
+						{ thing: machine, token: record.bootstrapToken },
+						(secret) =>
+							stopBootstrap(target, record.vm.serverId, hostKey, secret),
+						ctx,
+					);
+				}
 				await reconnectMachine(machine, ctx);
 				await change(machine, ctx, (draft) => {
 					draft.hostKey = hostKey;
@@ -542,6 +559,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 							Object.assign(draft.vm, {
 								phase: "verify",
 								ip,
+								hardened: server.labels[FIREWALL_LABEL] === FIREWALL_VERSION,
 								detail: record.bootstrapToken
 									? "Waiting for automatic SSH host-key verification."
 									: "",

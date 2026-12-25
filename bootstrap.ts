@@ -3,6 +3,7 @@ import { createConnection, isIPv4 } from "node:net";
 
 export const BOOTSTRAP_PORT = 48229;
 const DOMAIN = "pi-roam-hcloud-host-key-v1";
+const STOP_DOMAIN = `${DOMAIN}-stop`;
 const HOST_KEY = /^ssh-ed25519 [A-Za-z0-9+/]{68}$/;
 
 /** Bounded, one-purpose TCP service. The guest never accepts commands or MACs a caller-supplied key. */
@@ -11,8 +12,25 @@ import hmac
 import os
 import pathlib
 import re
+import socket
 import socketserver
+import sys
 import threading
+
+# Called only after SSH host-key verification. The proof is written to loopback,
+# never to an unverified connection by the controller. This client needs no secrets.
+if len(sys.argv) == 4 and sys.argv[1] == '--stop':
+    nonce, proof = sys.argv[2:]
+    if not all(re.fullmatch(r'[0-9a-f]{64}', value) for value in (nonce, proof)):
+        raise SystemExit('Invalid stop request')
+    try:
+        with socket.create_connection(('127.0.0.1', ${BOOTSTRAP_PORT}), timeout=2) as conn:
+            conn.sendall(f'stop {nonce} {proof}\\n'.encode('ascii'))
+            if conn.makefile('rb').readline(32) != b'stopping\\n':
+                raise SystemExit('Bootstrap listener did not accept stop request')
+    except ConnectionRefusedError:
+        pass  # Already stopped, e.g. because the timeout expired.
+    raise SystemExit(0)
 
 credentials = pathlib.Path(os.environ['CREDENTIALS_DIRECTORY'])
 secret = (credentials / 'bootstrap').read_bytes().strip()
@@ -25,7 +43,16 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.request.settimeout(2)
         try:
-            challenge = self.rfile.readline(66)
+            challenge = self.rfile.readline(136)
+            stop = re.fullmatch(rb'stop ([0-9a-f]{64}) ([0-9a-f]{64})\\n', challenge)
+            if stop:
+                nonce, proof = stop.groups()
+                message = b'\\n'.join((b'${STOP_DOMAIN}', nonce, instance, key))
+                expected = hmac.new(secret, message, hashlib.sha256).hexdigest().encode('ascii')
+                if hmac.compare_digest(expected, proof):
+                    self.wfile.write(b'stopping\\n')
+                    self.server.shutdown()
+                return
             if not re.fullmatch(rb'[0-9a-f]{64}\\n', challenge):
                 return
             message = b'\\n'.join((b'${DOMAIN}', challenge.strip(), instance, key))
@@ -58,7 +85,12 @@ with Server(('0.0.0.0', ${BOOTSTRAP_PORT}), Handler) as server:
 
 export const guestUnit = `[Unit]
 Description=Temporary Pi Roam SSH host key bootstrap
+Requires=pi-roam-firewall.service
+After=pi-roam-firewall.service
+
 [Service]
+ExecStartPre=+/usr/sbin/nft add element inet pi_roam bootstrap_ports { ${BOOTSTRAP_PORT} timeout 8m }
+ExecStopPost=-+/usr/sbin/nft delete element inet pi_roam bootstrap_ports { ${BOOTSTRAP_PORT} }
 ExecStart=/usr/bin/python3 -I /usr/local/libexec/pi-roam-bootstrap.py
 LoadCredential=bootstrap:/run/pi-roam-bootstrap.key
 LoadCredential=instance:/var/lib/cloud/data/instance-id
@@ -68,9 +100,28 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET AF_NETLINK
 RuntimeMaxSec=8min
 `;
+
+export function stopProof(
+	instance: number,
+	hostKey: string,
+	secret: Uint8Array,
+) {
+	if (
+		!Number.isSafeInteger(instance) ||
+		instance <= 0 ||
+		!HOST_KEY.test(hostKey)
+	) {
+		throw new Error("Invalid SSH bootstrap identity.");
+	}
+	const nonce = randomBytes(32).toString("hex");
+	const proof = createHmac("sha256", secret)
+		.update([STOP_DOMAIN, nonce, instance, hostKey].join("\n"))
+		.digest("hex");
+	return { nonce, proof };
+}
 
 export class BootstrapTrustError extends Error {}
 

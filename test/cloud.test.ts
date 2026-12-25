@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Cloud, cloudInit, LABEL } from "../cloud.ts";
+import {
+	Cloud,
+	cloudInit,
+	FIREWALL_LABEL,
+	FIREWALL_VERSION,
+	LABEL,
+} from "../cloud.ts";
 
 const KEY =
 	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBfaQ7eW3ANzfjlqv2IKUKLDI4xJ5V1MTpa68aF5AAPY";
@@ -20,7 +26,7 @@ test("cloud-init locks down SSH and requires sshguard to start before reporting 
 	assert.throws(() => cloudInit(`${KEY}\nmalformed`), /Invalid generated/);
 });
 
-test("create uses a labeled Debian 13 VM with public IPv4 and no cloud firewall", async () => {
+test("create marks the Debian 13 VM as having the guest firewall", async () => {
 	const api = new Cloud("fake-token", async (url, init) => {
 		assert.equal(url, "https://api.hetzner.cloud/v1/servers");
 		assert.equal(init?.method, "POST");
@@ -28,7 +34,10 @@ test("create uses a labeled Debian 13 VM with public IPv4 and no cloud firewall"
 		const body = JSON.parse(String(init?.body));
 		assert.equal(body.image, "debian-13");
 		assert.equal(body.location, "fsn1");
-		assert.deepEqual(body.labels, { [LABEL]: "ownership" });
+		assert.deepEqual(body.labels, {
+			[LABEL]: "ownership",
+			[FIREWALL_LABEL]: FIREWALL_VERSION,
+		});
 		assert.deepEqual(body.public_net, {
 			enable_ipv4: true,
 			enable_ipv6: false,

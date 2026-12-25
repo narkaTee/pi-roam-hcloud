@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { sshArguments } from "@earendil-works/pi-roam/v1/server";
 import type { Target } from "./targets-contract.ts";
 import { USER } from "./cloud.ts";
+import { BOOTSTRAP_PORT, stopProof } from "./bootstrap.ts";
 
 const run = promisify(execFile);
 
@@ -72,6 +73,24 @@ export async function checkBootstrap(target: Target): Promise<void> {
 	} catch {
 		throw new Error(
 			"Key-only SSH or cloud-init is not ready yet. Check cloud-init and sshguard in the Hetzner console.",
+		);
+	}
+}
+
+/** Sends the one-purpose shutdown proof only over authenticated SSH. Confirms the unit stopped and the socket disappeared. */
+export async function stopBootstrap(
+	target: Target,
+	instance: number,
+	hostKey: string,
+	secret: Uint8Array,
+): Promise<void> {
+	const { nonce, proof } = stopProof(instance, hostKey, secret);
+	const command = `python3 -I /usr/local/libexec/pi-roam-bootstrap.py --stop ${nonce} ${proof} || exit 1; for attempt in 1 2 3 4 5; do state=$(systemctl show --value -p SubState pi-roam-bootstrap.service) || exit 1; listeners=$(ss -H -ltn 'sport = :${BOOTSTRAP_PORT}') || exit 1; if { [ "$state" = dead ] || [ "$state" = failed ]; } && [ -z "$listeners" ]; then exit 0; fi; sleep 1; done; exit 1`;
+	try {
+		await run("ssh", [...sshArguments(target), command], { timeout: 12_000 });
+	} catch {
+		throw new Error(
+			"SSH was verified, but Pi could not confirm that the temporary verification port closed. Retry after the eight-minute timeout.",
 		);
 	}
 }
