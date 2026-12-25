@@ -121,3 +121,13 @@ test("catalog paginates and joins project prices, available plans, IPv4 and Debi
 		false,
 	);
 });
+
+test("only a Hetzner 404 confirms that a known server is gone", async () => {
+	const malformed = new Cloud("fake-token", async () => Response.json({}));
+	await assert.rejects(malformed.waitGone(42), /Deletion is not confirmed/);
+	const missing = new Cloud(
+		"fake-token",
+		async () => new Response(null, { status: 404 }),
+	);
+	await missing.waitGone(42);
+});

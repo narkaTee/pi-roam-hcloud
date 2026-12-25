@@ -63,6 +63,7 @@ export const messages = hcloud.messages({
 		stateVerify: "Verifying SSH",
 		stateReady: "Ready",
 		stateDestroying: "Deleting",
+		stateDestroyFailed: "Deletion not confirmed",
 		stateDestroyed: "Deleted",
 		stateError: "Needs attention",
 		ip: "Public IPv4",
@@ -80,9 +81,14 @@ export const messages = hcloud.messages({
 		workFolder: "Working folder",
 		workFolderHint: "Select this machine and folder when starting a session.",
 		destroy: "Destroy VM",
+		retryDestroy: "Retry deletion",
+		removeEntry: "Remove VM entry",
+		removeEntryTitle: "Remove this VM entry?",
+		removeEntryText:
+			"The Hetzner VM is already deleted. This removes its entry from Pi Roam.",
 		destroyTitle: "Destroy this VM?",
 		destroyText: (name: string) =>
-			`${name} and its disk will be permanently deleted in Hetzner Cloud. Files on the disk cannot be recovered.`,
+			`${name} and its disk will be permanently deleted in Hetzner Cloud. Files on the disk cannot be recovered. Once Hetzner confirms deletion, Pi Roam will remove this entry.`,
 		apiToken: "API token",
 		tokenSaved: "Saved in Pi’s vault",
 		tokenMissing: "Not configured",

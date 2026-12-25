@@ -11,6 +11,7 @@ import {
 	admitOwner,
 	callerKey,
 	OwnerAccess,
+	Things,
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import {
@@ -103,7 +104,9 @@ export default defineFacet((host) => {
 				},
 				destroy: async (ctx) => {
 					await runtime.destroy({ machine: thing }, ctx);
-					return null;
+					// The standard removal retires the thing and calls its deleted hook.
+					// Never remove the retry record if cloud deletion failed or is uncertain.
+					return (await ctx.get(Things, {})).remove({ thing }, ctx);
 				},
 			};
 		},

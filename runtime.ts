@@ -390,41 +390,46 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			record: Record,
 			ctx: Ctx<PiRoamPrincipal>,
 		) => {
-			if (record.vm.phase === "destroyed") {
-				await secrets.keepOnly({ thing: machine }, ctx);
-				return;
-			}
-			pool.value.bootstraps.get(machine)?.abort();
+			if (record.vm.phase === "destroyed") return;
 			await status(machine, ctx, "destroying");
-			await reconnectMachine(machine, ctx);
-			await closeAgent(machine);
-			if (record.createAttempted)
-				await cloud(machine, record, ctx, async (api) => {
-					const server = record.vm.serverId
-						? await api.get(record.vm.serverId)
-						: await api.find(record.vm.cloudName, record.owner);
-					if (server) {
-						if (
-							record.vm.serverId === 0 &&
-							server.labels[LABEL] === record.owner
-						) {
-							await change(machine, ctx, (draft) => {
-								draft.vm.serverId = server.id;
-							});
+			try {
+				pool.value.bootstraps.get(machine)?.abort();
+				await reconnectMachine(machine, ctx);
+				await closeAgent(machine);
+				if (record.createAttempted)
+					await cloud(machine, record, ctx, async (api) => {
+						const server = record.vm.serverId
+							? await api.get(record.vm.serverId)
+							: await api.find(record.vm.cloudName, record.owner);
+						if (server) {
+							if (
+								record.vm.serverId === 0 &&
+								server.labels[LABEL] === record.owner
+							) {
+								await change(machine, ctx, (draft) => {
+									draft.vm.serverId = server.id;
+								});
+							}
+							await api.delete(server, record.owner);
+							await api.waitGone(server.id);
 						}
-						await api.delete(server, record.owner);
-						await api.waitGone(server.id);
-					}
-					// With no recorded ID, an earlier POST may have timed out before Hetzner committed it.
-					else if (!record.vm.serverId)
-						throw new Error(
-							"No matching server found yet. If a create timed out, check this name in Hetzner before removing the record or retrying cleanup.",
-						);
-					// Only forget a project binding after we know the server is gone.
-					await markCreate(machine, record, false, ctx);
-				});
+						// With no recorded ID, an earlier POST may have timed out before Hetzner committed it.
+						else if (!record.vm.serverId)
+							throw new Error(
+								"No matching server found yet. If a create timed out, check this name in Hetzner before removing the record or retrying cleanup.",
+							);
+						// Only forget a project binding after we know the server is gone.
+						await markCreate(machine, record, false, ctx);
+					});
+			} catch (error) {
+				const detail =
+					error instanceof Error
+						? error.message
+						: "Hetzner did not confirm deletion.";
+				await status(machine, ctx, "destroying", detail);
+				throw error;
+			}
 			await status(machine, ctx, "destroyed");
-			await secrets.keepOnly({ thing: machine }, ctx);
 		};
 		return {
 			records,
@@ -645,7 +650,10 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				serial(machine, async () => {
 					await machineGone(machine, ctx);
 					const record = await records.get(machine, ctx);
-					if (record) await destroy(machine, record, ctx);
+					if (record) {
+						await destroy(machine, record, ctx);
+						await secrets.keepOnly({ thing: machine }, ctx);
+					}
 					await records.retire(machine, ctx);
 					return null;
 				}),

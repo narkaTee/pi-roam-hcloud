@@ -23,6 +23,7 @@ import {
 	type ThingSettingsProps,
 	useAction,
 	useMakeState,
+	useLinks,
 	useMe,
 	useMessages,
 	ValueRow,
@@ -179,6 +180,7 @@ export function VmSettings({
 }: ThingSettingsProps<typeof Vm, typeof VM_READ>) {
 	const { t } = useMessages(messages);
 	const me = useMe();
+	const links = useLinks();
 	const { vm, plan } = held.data;
 	const manage = readOnly ? undefined : held.can.manage;
 	const action = useAction(held);
@@ -191,11 +193,16 @@ export function VmSettings({
 		me.owner &&
 		!vm.serverId &&
 		["new", "provisioning", "error"].includes(vm.phase);
-	const canDestroy = manage && vm.phase !== "new" && vm.phase !== "destroyed";
+	const canDestroy = manage && vm.phase !== "new";
+	const deletionFailed = vm.phase === "destroying" && !!vm.detail;
+	const entryOnly = vm.phase === "destroyed";
+	const destroyLabel = t(
+		entryOnly ? "removeEntry" : deletionFailed ? "retryDestroy" : "destroy",
+	);
 	const semantic =
 		vm.phase === "ready"
 			? "positive"
-			: vm.phase === "error"
+			: vm.phase === "error" || deletionFailed
 				? "negative"
 				: "neutral";
 	const verify = manage && (
@@ -243,7 +250,13 @@ export function VmSettings({
 							label={t("status")}
 							value={
 								<Chip.Root variant="soft" semantic={semantic} role="status">
-									<Chip.Label>{t(PHASE_LABEL[vm.phase])}</Chip.Label>
+									<Chip.Label>
+										{t(
+											deletionFailed
+												? "stateDestroyFailed"
+												: PHASE_LABEL[vm.phase],
+										)}
+									</Chip.Label>
 								</Chip.Root>
 							}
 						/>
@@ -265,7 +278,7 @@ export function VmSettings({
 						)}
 					</RowList>
 					{vm.detail &&
-						(vm.phase === "new" || vm.phase === "error" ? (
+						(vm.phase === "new" || vm.phase === "error" || deletionFailed ? (
 							<ErrorLine text={vm.detail} />
 						) : (
 							<RowNote>{vm.detail}</RowNote>
@@ -345,18 +358,27 @@ export function VmSettings({
 							disabled={busy}
 							onClick={() => setConfirmDestroy(true)}
 						>
-							{t("destroy")}
+							{destroyLabel}
 						</Button>
 					</Stack>
 				)}
 			</Stack>
 			{manage && confirmDestroy && (
 				<ConfirmSheet
-					title={t("destroyTitle")}
-					text={t("destroyText", vm.cloudName)}
-					act={t("destroy")}
+					title={t(entryOnly ? "removeEntryTitle" : "destroyTitle")}
+					text={
+						entryOnly ? t("removeEntryText") : t("destroyText", vm.cloudName)
+					}
+					act={destroyLabel}
 					onClose={() => setConfirmDestroy(false)}
-					onConfirm={(ctx) => manage.destroy(ctx)}
+					onConfirm={async (ctx) => {
+						await manage.destroy(ctx);
+						if (!ctx.abortSignal?.aborted)
+							links.replace(
+								{ kind: "workspace", workspace },
+								{ kind: "settings" },
+							);
+					}}
 				/>
 			)}
 			{vm.phase === "ready" && (

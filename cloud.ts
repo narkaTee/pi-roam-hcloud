@@ -219,8 +219,15 @@ export class Cloud {
 
 	async get(id: number): Promise<Server | undefined> {
 		try {
-			return (await this.request<{ server: Server }>("GET", `/servers/${id}`))
-				.server;
+			const result = await this.request<{ server: Server }>(
+				"GET",
+				`/servers/${id}`,
+			);
+			if (result?.server?.id !== id)
+				throw new Error(
+					"Hetzner returned an unexpected server response. Deletion is not confirmed.",
+				);
+			return result.server;
 		} catch (error) {
 			if (error instanceof CloudError && error.status === 404) return undefined;
 			throw error;

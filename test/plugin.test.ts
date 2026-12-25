@@ -19,7 +19,7 @@ import { LABEL } from "../cloud.ts";
 import { CatalogQuery } from "../catalog-contract.ts";
 import { catalog, catalogResponse } from "./catalog-fixture.ts";
 
-test("real Pi plugin makes a machine, reconciles a timed-out create, and destroys the owned server", async (t) => {
+test("real Pi plugin makes a machine, reconciles a timed-out create, retains a failed delete, and removes the entry after confirmation", async (t) => {
 	const scratch = await mkdtemp(join(tmpdir(), "prhc-test-"));
 	const root = fileURLToPath(new URL("../", import.meta.url));
 	const plugin = join(scratch, "plugin");
@@ -56,6 +56,8 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, and destroy
 		const client = await pi.client(person, context);
 		let calls = 0;
 		let posts = 0;
+		let deletes = 0;
+		let checksAfterDelete = 0;
 		let server:
 			| {
 					id: number;
@@ -103,9 +105,16 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, and destroy
 						"existing VM cleanup uses the rotated vault token",
 					);
 					assert.equal(url.pathname, "/v1/servers/42");
-					server = undefined;
+					deletes++;
+					if (deletes === 1) return new Response(null, { status: 503 });
 					return new Response(null, { status: 204 });
 				}
+				if (
+					url.pathname === "/v1/servers/42" &&
+					deletes === 2 &&
+					++checksAfterDelete === 2
+				)
+					server = undefined;
 				const catalogData = catalogResponse(url);
 				if (catalogData) {
 					assert.equal(auth, `Bearer ${firstToken}`);
@@ -167,9 +176,31 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, and destroy
 				/replacement token cannot see/,
 			);
 			await settings.saveToken({ token: rotatedToken }, ctx);
-			await vm.destroy(ctx);
-			assert.equal(vm.vm.value.phase, "destroyed");
+			const nameOf = () =>
+				pi.host.root(
+					async (root) => (await root.get(Things, {})).nameOf({ thing }, root),
+					context,
+				);
+			await assert.rejects(vm.destroy(ctx), /HTTP 503/);
+			await until(
+				vm.vm,
+				(entry) =>
+					entry.phase === "destroying" && entry.detail.includes("HTTP 503"),
+				ctx,
+			);
+			assert.equal(await nameOf(), "Build VM");
+			assert.equal(server?.id, 42);
+			const removing = vm.destroy(ctx);
+			await eventually(() => checksAfterDelete === 1);
+			assert.equal(
+				await nameOf(),
+				"Build VM",
+				"DELETE acknowledgement alone is not confirmation",
+			);
+			await removing;
+			assert.equal(checksAfterDelete, 2);
 			assert.equal(server, undefined);
+			assert.equal(await nameOf(), null);
 		}, context);
 	} catch (error) {
 		if (pi.errors.length) console.error(pi.errors);
@@ -178,3 +209,11 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, and destroy
 		await pi.close(context);
 	}
 });
+
+async function eventually(ready: () => boolean) {
+	for (let i = 0; i < 200; i++) {
+		if (ready()) return;
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	assert.fail("Timed out waiting for the first deletion check");
+}

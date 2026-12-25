@@ -45,7 +45,7 @@ afterEach(async () => {
 	page = undefined;
 });
 
-async function opened() {
+async function opened({ failDelete = false } = {}) {
 	const current = standInValue(vm);
 	const configured = standInValue(false);
 	page = await pageStandIns(
@@ -95,7 +95,22 @@ async function opened() {
 					verify: async () => null,
 					autoVerify: async () => null,
 					destroy: async () => {
-						current.set({ ...vm, phase: "destroyed" });
+						if (failDelete) {
+							current.set({
+								...vm,
+								phase: "destroying",
+								detail: "Hetzner API returned HTTP 503.",
+							});
+							throw new Error("Hetzner API returned HTTP 503.");
+						}
+						page?.behavior.setThings(workspace, [
+							{
+								thing: connection,
+								kind: Connection.name,
+								name: "Connection",
+								ticks: ["credential"],
+							},
+						]);
 						return null;
 					},
 				})),
@@ -222,8 +237,27 @@ test("destroy uses the native confirmation sheet and waits for confirmation", as
 	await on.user.click(
 		within(dialog).getByRole("button", { name: "Destroy VM" }),
 	);
-	await on.screen.findByText("Deleted");
+	await waitFor(() =>
+		assert.equal(on.screen.queryByText("Verifying SSH"), null),
+	);
 	assert.ok(on.log.calls.some(({ method }) => method === "destroy"));
+});
+
+test("a failed deletion stays visible and can be retried", async () => {
+	const on = await opened({ failDelete: true });
+	on.render(<MachineView />);
+	await on.user.click(
+		await on.screen.findByRole("button", { name: "Destroy VM" }),
+	);
+	const dialog = await on.screen.findByRole("dialog", {
+		name: "Destroy this VM?",
+	});
+	await on.user.click(
+		within(dialog).getByRole("button", { name: "Destroy VM" }),
+	);
+	await on.screen.findByText("Deletion not confirmed");
+	assert.ok(on.screen.getAllByText(/Hetzner API returned HTTP 503/).length > 0);
+	assert.ok(within(dialog).getByRole("button", { name: "Retry deletion" }));
 });
 
 test("token entry is masked, submitted through the native form, and never displayed again", async () => {
