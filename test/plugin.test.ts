@@ -58,6 +58,14 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 		let calls = 0;
 		let posts = 0;
 		let deletes = 0;
+		let genericDeletes = 0;
+		const genericFailure = Promise.withResolvers<void>();
+		const stderr = console.error;
+		t.mock.method(console, "error", (...args: unknown[]) => {
+			if (String(args[0]).includes("best-effort cleanup failed"))
+				genericFailure.resolve();
+			else stderr(...args);
+		});
 		let checksAfterDelete = 0;
 		const firstDeleteCheck = Promise.withResolvers<void>();
 		const releaseDeleteCheck = Promise.withResolvers<void>();
@@ -86,22 +94,27 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 				if (auth === `Bearer ${otherToken}`)
 					return Response.json({ servers: [] });
 				if (init?.method === "POST") {
-					assert.equal(auth, `Bearer ${firstToken}`);
+					assert.equal(
+						auth,
+						`Bearer ${testedRotation ? rotatedToken : firstToken}`,
+					);
 					posts++;
 					const { name, labels, user_data } = JSON.parse(String(init.body));
 					assert.match(user_data, /RuntimeMaxSec=8min/);
 					assert.ok(
-						!user_data.includes(firstToken),
+						!user_data.includes(firstToken) &&
+							!user_data.includes(rotatedToken),
 						"the Hetzner API token never goes to the guest",
 					);
 					assert.ok(labels[LABEL]);
 					server = {
-						id: 42,
+						id: 41 + posts,
 						name,
 						labels,
 						public_net: { ipv4: { ip: "127.0.0.1" } },
 					};
-					throw new Error("Simulated lost create response");
+					if (posts === 1) throw new Error("Simulated lost create response");
+					return Response.json({ server });
 				}
 				if (init?.method === "DELETE") {
 					assert.equal(
@@ -109,6 +122,10 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 						`Bearer ${rotatedToken}`,
 						"existing VM cleanup uses the rotated vault token",
 					);
+					if (url.pathname === "/v1/servers/44") {
+						genericDeletes++;
+						return new Response(null, { status: 503 });
+					}
 					assert.equal(url.pathname, "/v1/servers/42");
 					deletes++;
 					if (deletes === 1) return new Response(null, { status: 503 });
@@ -228,9 +245,10 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 			assert.ok(oldSignal.aborted);
 			blockPricing = undefined;
 			assert.deepEqual(await query.load(ctx), catalog);
-			const nameOf = () =>
+			const nameOf = (target = thing) =>
 				pi.host.root(
-					async (root) => (await root.get(Things, {})).nameOf({ thing }, root),
+					async (root) =>
+						(await root.get(Things, {})).nameOf({ thing: target }, root),
 					context,
 				);
 			await assert.rejects(vm.destroy(ctx), /HTTP 503/);
@@ -263,6 +281,57 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 			assert.equal(checksAfterDelete, 2);
 			assert.equal(server, undefined);
 			assert.equal(await nameOf(), null);
+			const makeVm = async (name: string) => {
+				const { thing } = await make.makeThing(
+					{
+						kind: Vm.name,
+						name,
+						input: { location: "fsn1", serverType: "cx23" },
+					},
+					ctx,
+				);
+				const held = withTicks(
+					await ctx.get(Vm.contract, {
+						workspace: global,
+						thing: thing as VmId,
+					}),
+					"manage",
+				)!;
+				await held.provision(ctx);
+				assert.equal(held.vm.value.phase, "verify");
+				return { thing, held };
+			};
+			const external = await makeVm("Already gone");
+			server = undefined;
+			await external.held.destroy(ctx);
+			assert.equal(await nameOf(external.thing), null);
+			assert.equal(
+				deletes,
+				2,
+				"a known server already gone does not get a DELETE request",
+			);
+
+			const detached = await makeVm("Delete through Pi");
+			const move = withTicks(
+				await ctx.get(Workspace, { workspace: global }),
+				"move",
+			)!;
+			await move.removeThing({ thing: detached.thing }, ctx);
+			assert.equal(
+				await nameOf(detached.thing),
+				null,
+				"generic Delete doesn't wait for Hetzner",
+			);
+			await genericFailure.promise;
+			// The detached VM no longer blocks token replacement, even though the instance still exists.
+			await settings.saveToken({ token: otherToken }, ctx);
+			await new Promise((resolve) => setTimeout(resolve, 1200));
+			assert.equal(genericDeletes, 1);
+			assert.equal(
+				(server as { id: number } | undefined)?.id,
+				44,
+				"generic cleanup failure does not imply cloud deletion",
+			);
 		}, context);
 	} catch (error) {
 		if (pi.errors.length) console.error(pi.errors);

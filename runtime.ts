@@ -13,6 +13,7 @@ import {
 	method,
 	obj,
 	type PiRoamPrincipal,
+	reportError,
 	type Static,
 	str,
 	ThingId,
@@ -246,7 +247,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 		// A machine's UI phase alone never tells us whether Hetzner may still bill for it.
 		const recordCloud = (
 			machine: VmId,
-			transition: CloudTransition,
+			transition: CloudTransition | { kind: "detach-on-retirement" },
 			ctx: Context,
 		) =>
 			self.tx(async (tx) => {
@@ -257,6 +258,9 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				row.createAttempted = tracked;
 				if (transition.kind === "server-identified")
 					row.vm.serverId = transition.id;
+				// Only for a Pi thing already removed. Consume its one cleanup attempt without
+				// implying that Hetzner confirmed deletion, and release the rotation guard.
+				if (transition.kind === "detach-on-retirement") row.vm.serverId = 0;
 				if (transition.kind === "confirmed-gone") {
 					Object.assign(row.vm, { phase: "destroyed", detail: "" });
 				}
@@ -452,6 +456,32 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				throw error;
 			}
 		};
+		const retireCloud = async (
+			machine: VmId,
+			record: Record,
+			ctx: Ctx<PiRoamPrincipal>,
+		) => {
+			if (record.vm.phase === "destroyed" || !needsCloudCleanup(record)) return;
+			const detach = () =>
+				recordCloud(machine, { kind: "detach-on-retirement" }, ctx);
+			try {
+				await cloud(machine, record, ctx, async (api) => {
+					// Persist before the network call, while still holding the shared credential lock.
+					// A job retry or restart may finish local cleanup but cannot send a second DELETE.
+					await detach();
+					await removeServer(api, record, async () => {});
+				});
+			} catch (error) {
+				if (ctx.abortSignal?.aborted) throw error;
+				// This also covers a missing credential, where the callback never ran.
+				await detach();
+				reportError(
+					`Hetzner VM ${record.vm.cloudName}: best-effort cleanup failed; check the server in Hetzner Cloud`,
+					error,
+					ctx,
+				);
+			}
+		};
 		return {
 			records,
 			catalog: readCatalog,
@@ -642,7 +672,9 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 					await machineGone(machine, ctx);
 					const record = await records.get(machine, ctx);
 					if (record) {
-						await destroy(machine, record, ctx);
+						pool.value.bootstraps.get(machine)?.abort();
+						await closeAgent(machine);
+						await retireCloud(machine, record, ctx);
 						await secrets.keepOnly({ thing: machine }, ctx);
 					}
 					await records.retire(machine, ctx);
