@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "narkatee.hcloud",
+	"version": "0.1.0",
+	"title": "Hetzner Cloud VMs",
+	"description": "Provision a Hetzner Cloud VM and use it as a Pi Roam machine over SSH.",
+	"icon": "memory",
+	"requires": ["pi.environments", "pi.secrets"]
+}

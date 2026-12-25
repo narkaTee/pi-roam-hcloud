@@ -1,0 +1,35 @@
+# Hetzner Cloud VMs
+
+Milestone 1: provision a disposable Debian 13 server and use it as a normal Pi Roam machine. Project sync, automatic expiration, and automatic shutdown are not included.
+
+## Set up
+
+- Use Pi Roam 1.11 and a Linux or macOS Pi host with OpenSSH (`ssh`, `ssh-keygen`, `ssh-keyscan`, `ssh-agent`, `ssh-add`). Pi and the session worker must share the local filesystem and SSH agent socket, as with Pi Roam's built-in managed SSH connections.
+- Install this folder on the Pi's Plugins page, or run `pi-roam plugin install /absolute/path/to/pi-roam-hcloud` on the Pi server.
+- Create a **read/write API token** in a dedicated Hetzner Cloud project. As the Pi owner, go to **Global Settings → Hetzner Cloud connection**, paste the token and click **Save token**. Pi tests API access without provisioning anything, then saves the token in its vault. No token file or restart is needed. Don't put the token in the repository, chat, or a guest.
+- To rotate, save the replacement token before revoking the old one. When there are managed VMs, Pi checks that the replacement can find those servers by name and ownership label. A pending create whose outcome is unknown can block rotation; resolve it first. After rotation, existing VMs using the Global connection use the new token for cleanup. VM entries created by the original file-based version keep their original per-VM vault credential until destroyed.
+
+## Provision a machine
+
+1. As Pi owner, go to the project's **Settings → New → Hetzner Cloud VM**. Enter a location and server type available in your Hetzner project. Making the Pi entry doesn't create a server or start billing.
+2. Open the machine's Settings, check the price in Hetzner Cloud, and click **Provision VM**. The server has a public IPv4 address. The plugin does not create a Hetzner firewall or allowlist ingress IPs. SSH uses a generated per-VM key. Cloud-init turns off password, keyboard-interactive, and root SSH login, installs and starts `sshguard`, and enables the non-root `piworker` account without sudo.
+3. For new VM entries, Pi starts verifying the SSH host key automatically after provisioning. The new VM briefly listens on public TCP **48229** after cloud-init and `sshguard` are ready. Pi initiates the connection, checks a proof bound to a fresh challenge, the Hetzner server ID, and the public host key, and pins the key before authenticating over SSH. Nothing needs inbound access to Pi. The listener runs for **at most eight minutes** and isn't enabled for future boots. If Pi can't reach the endpoint, you can retry from VM Settings while it is still running.
+   **Fallback:** Open the server's Hetzner console and copy the `SHA256:…` fingerprint printed next to `Pi Roam: verify this ED25519 SSH host fingerprint in Settings`. In VM Settings click **Verify and connect**. Older VMs still use this flow. Never copy a fingerprint from an unauthenticated SSH prompt.
+4. Choose the machine and `/home/piworker` when starting or moving a session. Clone a repository manually for now. Tools, Files and terminals should all use the remote machine.
+5. When done, use **Destroy VM** and confirm that the state is `destroyed` and that the server and its auto-assigned public IP are gone in Hetzner. This deletes the disk. Removing the Pi thing also asks Pi to clean up its owned server; prefer explicit Destroy so you can see the result. Shutting down Pi, disabling/uninstalling the plugin, or shutting down the VM is **not** cleanup. Hetzner bills for servers until they are deleted.
+
+If a create times out, keep the Pi entry. The cloud server name is shown in Settings. Check it in Hetzner; retrying Provision looks for that name and its ownership label before creating anything. Destroy refuses unrelated servers and retains its record if it can't determine the outcome. If a token is revoked or Pi loses its state, use the Hetzner console to verify and remove the server. This milestone does not have a quota manager, a pricing feed, or automatic expiry.
+
+The bootstrap secret is unique to the VM; Pi stores it in its vault and sends it only in the VM’s provisioning user data, not on the public endpoint. The guest removes the temporary credential file after starting the sandboxed service. As with any cloud-init data, the cloud provider and code with access to the VM’s user data or instance metadata must be trusted during bootstrap. Pi stops using the secret once it pins the host key.
+
+Use a workspace that you trust to have shell access to the VM. The API token isn't sent to the VM or exposed by the plugin's worker target; users/agents with unrestricted shell access to **This device** already have the Pi service user's local access. Avoid changing the VM's host keys or replacing it outside Pi; recreate a disposable VM rather than overriding a changed key.
+
+## Develop
+
+```sh
+npm ci
+npm run check
+npm test
+```
+
+Live smoke test: use a dedicated test project in Hetzner, provision one VM as above, wait for automatic verification, open Files and a terminal, and run `whoami` and `uname -m` in both a terminal and a session tool. Confirm that TCP 48229 stops answering after the bootstrap window. Destroy the VM and confirm the server and public IP are gone. Automated tests don't use the live API.
