@@ -131,3 +131,22 @@ test("only a Hetzner 404 confirms that a known server is gone", async () => {
 	);
 	await missing.waitGone(42);
 });
+
+test("catalog cancels remaining endpoint requests if one fails", async () => {
+	const signals: AbortSignal[] = [];
+	const api = new Cloud("fake-token", async (url, init) => {
+		const signal = init?.signal;
+		assert.ok(signal);
+		signals.push(signal);
+		if (String(url).endsWith("/pricing"))
+			return new Response(null, { status: 503 });
+		return new Promise((_resolve, reject) => {
+			signal.addEventListener("abort", () => reject(signal.reason), {
+				once: true,
+			});
+		});
+	});
+	await assert.rejects(api.catalog(), /HTTP 503/);
+	assert.equal(signals.length, 4);
+	assert.ok(signals.every((signal) => signal.aborted));
+});

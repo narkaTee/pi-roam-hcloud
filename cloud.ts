@@ -117,11 +117,14 @@ export class Cloud {
 		method: string,
 		path: string,
 		body?: unknown,
+		cancel?: AbortSignal,
 	): Promise<T> {
+		cancel?.throwIfAborted();
+		const timeout = AbortSignal.timeout(20_000);
 		const response = await this.#fetcher(`${API}${path}`, {
 			method,
 			redirect: "error",
-			signal: AbortSignal.timeout(20_000),
+			signal: cancel ? AbortSignal.any([cancel, timeout]) : timeout,
 			headers: {
 				Authorization: `Bearer ${this.#token}`,
 				"Content-Type": "application/json",
@@ -134,7 +137,12 @@ export class Cloud {
 			: ((await response.json()) as T);
 	}
 
-	private async list<T>(path: string, key: string, filter = {}): Promise<T[]> {
+	private async list<T>(
+		path: string,
+		key: string,
+		cancel: AbortSignal,
+		filter = {},
+	): Promise<T[]> {
 		const rows: T[] = [];
 		for (let page = 1; page <= 20; page++) {
 			const params = new URLSearchParams({
@@ -146,7 +154,7 @@ export class Cloud {
 				Record<string, unknown> & {
 					meta?: { pagination?: { next_page?: number | null } };
 				}
-			>("GET", `${path}?${params}`);
+			>("GET", `${path}?${params}`, undefined, cancel);
 			if (!Array.isArray(response[key]))
 				throw new Error("Hetzner returned an incomplete catalog.");
 			rows.push(...(response[key] as T[]));
@@ -158,17 +166,32 @@ export class Cloud {
 		throw new Error("Hetzner catalog exceeded its page limit.");
 	}
 
-	async catalog() {
-		const [locations, types, { pricing }, images] = await Promise.all([
-			this.list<CloudLocation>("/locations", "locations"),
-			this.list<CloudType>("/server_types", "server_types"),
-			this.request<{ pricing: CloudPricing }>("GET", "/pricing"),
-			this.list<CloudImage>("/images", "images", {
-				type: "system",
-				name: IMAGE,
-			}),
-		]);
-		return buildCatalog(locations, types, pricing, images, IMAGE);
+	async catalog(cancel?: AbortSignal) {
+		// Cancel the remaining branches if any endpoint fails or the caller leaves.
+		const stop = new AbortController();
+		const signal = cancel
+			? AbortSignal.any([cancel, stop.signal])
+			: stop.signal;
+		try {
+			const [locations, types, { pricing }, images] = await Promise.all([
+				this.list<CloudLocation>("/locations", "locations", signal),
+				this.list<CloudType>("/server_types", "server_types", signal),
+				this.request<{ pricing: CloudPricing }>(
+					"GET",
+					"/pricing",
+					undefined,
+					signal,
+				),
+				this.list<CloudImage>("/images", "images", signal, {
+					type: "system",
+					name: IMAGE,
+				}),
+			]);
+			signal.throwIfAborted();
+			return buildCatalog(locations, types, pricing, images, IMAGE);
+		} finally {
+			stop.abort();
+		}
 	}
 
 	/** Checks authentication without creating, changing or deleting cloud resources. */

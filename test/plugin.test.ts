@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	until,
+	withAbortSignal,
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -58,6 +59,10 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 		let posts = 0;
 		let deletes = 0;
 		let checksAfterDelete = 0;
+		const firstDeleteCheck = Promise.withResolvers<void>();
+		const releaseDeleteCheck = Promise.withResolvers<void>();
+		let testedRotation = false;
+		let blockPricing: ((signal: AbortSignal) => void) | undefined;
 		let server:
 			| {
 					id: number;
@@ -109,15 +114,28 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 					if (deletes === 1) return new Response(null, { status: 503 });
 					return new Response(null, { status: 204 });
 				}
-				if (
-					url.pathname === "/v1/servers/42" &&
-					deletes === 2 &&
-					++checksAfterDelete === 2
-				)
-					server = undefined;
+				if (url.pathname === "/v1/servers/42" && deletes === 2) {
+					if (++checksAfterDelete === 1) {
+						firstDeleteCheck.resolve();
+						await releaseDeleteCheck.promise;
+					} else server = undefined;
+				}
 				const catalogData = catalogResponse(url);
 				if (catalogData) {
-					assert.equal(auth, `Bearer ${firstToken}`);
+					assert.equal(
+						auth,
+						`Bearer ${testedRotation ? rotatedToken : firstToken}`,
+					);
+					if (url.pathname === "/v1/pricing" && blockPricing) {
+						assert.ok(init?.signal);
+						blockPricing(init.signal);
+						await new Promise<void>((_resolve, reject) => {
+							const signal = init.signal!;
+							signal.addEventListener("abort", () => reject(signal.reason), {
+								once: true,
+							});
+						});
+					}
 					return catalogData;
 				}
 				return url.pathname === "/v1/servers"
@@ -187,7 +205,29 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 				settings.saveToken({ token: otherToken }, ctx),
 				/replacement token cannot see/,
 			);
+			const requestStarted = Promise.withResolvers<AbortSignal>();
+			blockPricing = requestStarted.resolve;
+			const cancel = new AbortController();
+			const cancelled = assert.rejects(
+				query.load(withAbortSignal(cancel.signal, ctx)),
+			);
+			const httpSignal = await requestStarted.promise;
+			const httpAborted = new Promise<void>((resolve) =>
+				httpSignal.addEventListener("abort", () => resolve(), { once: true }),
+			);
+			cancel.abort();
+			await Promise.all([cancelled, httpAborted]);
+
+			const oldRequestStarted = Promise.withResolvers<AbortSignal>();
+			blockPricing = oldRequestStarted.resolve;
+			const oldRead = assert.rejects(query.load(ctx), /token changed/);
+			const oldSignal = await oldRequestStarted.promise;
 			await settings.saveToken({ token: rotatedToken }, ctx);
+			testedRotation = true;
+			await oldRead;
+			assert.ok(oldSignal.aborted);
+			blockPricing = undefined;
+			assert.deepEqual(await query.load(ctx), catalog);
 			const nameOf = () =>
 				pi.host.root(
 					async (root) => (await root.get(Things, {})).nameOf({ thing }, root),
@@ -203,13 +243,23 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 			assert.equal(await nameOf(), "Build VM");
 			assert.equal(server?.id, 42);
 			const removing = vm.destroy(ctx);
-			await eventually(() => checksAfterDelete === 1);
-			assert.equal(
-				await nameOf(),
-				"Build VM",
-				"DELETE acknowledgement alone is not confirmation",
-			);
-			await removing;
+			try {
+				await firstDeleteCheck.promise;
+				assert.equal(
+					await nameOf(),
+					"Build VM",
+					"DELETE acknowledgement alone is not confirmation",
+				);
+				assert.deepEqual(
+					await query.load(withAbortSignal(AbortSignal.timeout(2000), ctx)),
+					catalog,
+					"catalog does not wait for deletion",
+				);
+				assert.equal(await nameOf(), "Build VM");
+			} finally {
+				releaseDeleteCheck.resolve();
+				await removing;
+			}
 			assert.equal(checksAfterDelete, 2);
 			assert.equal(server, undefined);
 			assert.equal(await nameOf(), null);
@@ -221,11 +271,3 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 		await pi.close(context);
 	}
 });
-
-async function eventually(ready: () => boolean) {
-	for (let i = 0; i < 200; i++) {
-		if (ready()) return;
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-	assert.fail("Timed out waiting for the first deletion check");
-}

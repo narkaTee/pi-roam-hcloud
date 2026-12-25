@@ -148,6 +148,8 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 		const connection = self.get(OneThing, { kind: Connection.name });
 		// Covers credential replacement and the entire creation/cleanup API operation.
 		let cloudTail: Promise<unknown> = Promise.resolve();
+		// One signal per committed credential. Reads never take the mutation lock.
+		let catalogCredential = new AbortController();
 		const cloudSerial = <T>(job: () => Promise<T>): Promise<T> => {
 			const next = cloudTail.catch(() => {}).then(job);
 			cloudTail = next;
@@ -186,21 +188,43 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			return record;
 		};
 
-		const sharedCloud = <T>(ctx: Context, use: (api: Cloud) => Promise<T>) =>
-			cloudSerial(() => {
-				const thing = connection.thing.value;
-				const token = credentials.value.secret;
-				if (!thing || !token)
-					throw new Error(
-						"Save a Hetzner API token in Global Settings → Hetzner Cloud connection first.",
-					);
-				return withSecret(
-					secrets,
-					{ thing, token },
-					(bytes) => use(new Cloud(Buffer.from(bytes).toString())),
-					ctx,
+		const withSharedCloud = <T>(
+			ctx: Context,
+			use: (api: Cloud) => Promise<T>,
+		) => {
+			const thing = connection.thing.value;
+			const token = credentials.value.secret;
+			if (!thing || !token)
+				throw new Error(
+					"Save a Hetzner API token in Global Settings → Hetzner Cloud connection first.",
 				);
-			});
+			return withSecret(
+				secrets,
+				{ thing, token },
+				(bytes) => use(new Cloud(Buffer.from(bytes).toString())),
+				ctx,
+			);
+		};
+		const readCatalog = async (ctx: Context) => {
+			const credential = catalogCredential.signal;
+			const signal = ctx.abortSignal
+				? AbortSignal.any([ctx.abortSignal, credential])
+				: credential;
+			try {
+				const catalog = await withSharedCloud(
+					withAbortSignal(signal, ctx),
+					(api) => api.catalog(signal),
+				);
+				signal.throwIfAborted();
+				return catalog;
+			} catch (error) {
+				if (credential.aborted && !ctx.abortSignal?.aborted)
+					throw new Error(
+						"The Hetzner API token changed while loading prices. Retry the catalog.",
+					);
+				throw error;
+			}
+		};
 		const cloud = <T>(
 			machine: VmId,
 			record: Record,
@@ -216,7 +240,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 					ctx,
 				);
 			}
-			return sharedCloud(ctx, use);
+			return cloudSerial(() => withSharedCloud(ctx, use));
 		};
 		// Keep the cloud obligation and the token-rotation guard in the same transaction.
 		// A machine's UI phase alone never tells us whether Hetzner may still bill for it.
@@ -430,7 +454,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 		};
 		return {
 			records,
-			catalog: (ctx) => sharedCloud(ctx, (api) => api.catalog()),
+			catalog: readCatalog,
 			configured: self.derive([credentials], ([value]) => value.secret !== ""),
 			saveToken: ({ thing, token }, ctx) =>
 				cloudSerial(async () => {
@@ -452,9 +476,12 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 					}
 					const value = Buffer.from(trimmed);
 					try {
-						if (secret)
+						if (secret) {
 							await secrets.replace({ thing, token: secret, value }, ctx);
-						else {
+							const previous = catalogCredential;
+							catalogCredential = new AbortController();
+							previous.abort();
+						} else {
 							const saved = await secrets.put({ thing, value }, ctx);
 							await credentials.change((draft) => {
 								draft.secret = saved;
