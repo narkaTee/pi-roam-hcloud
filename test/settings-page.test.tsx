@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { waitFor, within } from "@testing-library/dom";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import {
+	allow,
+	constant,
+	BACKGROUND_CONTEXT as context,
+} from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
 	type PageStandIns,
@@ -11,6 +15,8 @@ import {
 } from "@earendil-works/pi-roam/v1/testing/page";
 import { type MakeState, useThing } from "@earendil-works/pi-roam/v1/web";
 import { Connection, type Plan, Vm, type VmView } from "../contract.ts";
+import { CatalogQuery } from "../catalog-contract.ts";
+import { catalog } from "./catalog-fixture.ts";
 import web, {
 	ConnectionSettings,
 	CONNECTION_READ,
@@ -73,6 +79,12 @@ async function opened() {
 				],
 			},
 			serve: [
+				{
+					serve: (host) =>
+						host.serve(CatalogQuery, () => ({ load: async () => catalog }), {
+							admit: () => constant(allow({})),
+						}),
+				},
 				standIn(Vm, ({ self }) => ({
 					status: standInValue<"unavailable" | "ready">("unavailable").watch(
 						self,
@@ -128,7 +140,7 @@ function ConnectionView() {
 	) : null;
 }
 
-test("the native creation fields pass their edited plan to the make dialog", async () => {
+test("location filters the plans and shows resources and total prices before creation", async () => {
 	const on = await opened();
 	let state: MakeState<Plan> | undefined;
 	on.render(
@@ -140,17 +152,37 @@ test("the native creation fields pass their edited plan to the make dialog", asy
 			}}
 		/>,
 	);
-	const field = await on.screen.findByLabelText<HTMLInputElement>("Location");
-	assert.equal(field.value, "fsn1");
-	await on.user.clear(field);
+	const location = await on.screen.findByRole("combobox", { name: "Location" });
+	assert.match(location.textContent ?? "", /Falkenstein/);
+	await on.screen.findByText("Monthly cap");
+	assert.ok(on.screen.getByText("€4.59"));
+	await on.user.click(location);
+	await on.user.click(
+		await on.screen.findByRole("option", { name: "Helsinki, FI (hel1)" }),
+	);
 	await waitFor(() => assert.equal(state?.kind, "missing"));
-	await on.user.type(field, "hel1");
+	await on.user.click(on.screen.getByRole("combobox", { name: "Server type" }));
+	assert.equal(on.screen.queryByRole("option", { name: /CX23/ }), null);
+	assert.equal(
+		(await on.screen.findByRole("option", { name: /CAX11/ })).getAttribute(
+			"aria-disabled",
+		),
+		"true",
+	);
+	await on.user.click(on.screen.getByRole("option", { name: /CX33/ }));
 	await waitFor(() =>
 		assert.deepEqual(state, {
 			kind: "ready",
-			input: { location: "hel1", serverType: "cx23" },
+			input: { location: "hel1", serverType: "cx33" },
 		}),
 	);
+	assert.ok(
+		within(on.screen.getByRole("list")).getByText(
+			"4 vCPU · 8 GB RAM · 80 GB disk",
+		),
+	);
+	assert.ok(on.screen.getByText("€0.013"));
+	assert.ok(on.screen.getByText("€7.35"));
 });
 
 test("manual SSH verification remains available inside the native disclosure", async () => {

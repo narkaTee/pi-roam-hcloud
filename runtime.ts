@@ -31,6 +31,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { BootstrapTrustError, pullHostKey } from "./bootstrap.ts";
+import { Catalog } from "./catalog-contract.ts";
 import {
 	Cloud,
 	CloudError,
@@ -90,7 +91,9 @@ const Records = hcloud.document("records", {
 	keyed: true,
 	version: 3,
 	migrate: (old) => {
-		const record = old as Omit<Record, "bootstrapToken"> & { bootstrapToken?: string };
+		const record = old as Omit<Record, "bootstrapToken"> & {
+			bootstrapToken?: string;
+		};
 		return { ...record, bootstrapToken: record.bootstrapToken ?? "" };
 	},
 	persist: true,
@@ -117,6 +120,7 @@ export const Runtime = hcloud.local("runtime", {
 	members: {
 		records: keyed(Record),
 		configured: bool(),
+		catalog: method(undefined, Catalog),
 		saveToken: method(obj({ thing: ThingId, token: ApiToken })),
 		setup: method(obj({ machine: VmId, plan: Plan })),
 		provision: method(OneVm),
@@ -174,6 +178,22 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			if (!record) throw new Error("No saved Hetzner VM record.");
 			return record;
 		};
+
+		const sharedCloud = <T>(ctx: Context, use: (api: Cloud) => Promise<T>) =>
+			cloudSerial(() => {
+				const thing = connection.thing.value;
+				const token = credentials.value.secret;
+				if (!thing || !token)
+					throw new Error(
+						"Save a Hetzner API token in Global Settings → Hetzner Cloud connection first.",
+					);
+				return withSecret(
+					secrets,
+					{ thing, token },
+					(bytes) => use(new Cloud(Buffer.from(bytes).toString())),
+					ctx,
+				);
+			});
 		const cloud = <T>(
 			machine: VmId,
 			record: Record,
@@ -189,20 +209,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 					ctx,
 				);
 			}
-			return cloudSerial(() => {
-				const thing = connection.thing.value;
-				const token = credentials.value.secret;
-				if (!thing || !token)
-					throw new Error(
-						"Save a Hetzner API token in Global Settings → Hetzner Cloud connection first.",
-					);
-				return withSecret(
-					secrets,
-					{ thing, token },
-					(bytes) => use(new Cloud(Buffer.from(bytes).toString())),
-					ctx,
-				);
-			});
+			return sharedCloud(ctx, use);
 		};
 		const markCreate = (
 			machine: VmId,
@@ -421,6 +428,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 		};
 		return {
 			records,
+			catalog: (ctx) => sharedCloud(ctx, (api) => api.catalog()),
 			configured: self.derive([credentials], ([value]) => value.secret !== ""),
 			saveToken: ({ thing, token }, ctx) =>
 				cloudSerial(async () => {
@@ -519,6 +527,22 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 								record.vm.cloudName,
 								record.owner,
 							);
+
+							if (!existing) {
+								const catalog = await api.catalog();
+								if (
+									!catalog.offers.some(
+										(offer) =>
+											offer.location === record.plan.location &&
+											offer.serverType === record.plan.serverType &&
+											offer.available,
+									)
+								) {
+									throw new Error(
+										"Hetzner no longer lists this server type as available and priced in this location. Choose another plan.",
+									);
+								}
+							}
 
 							await markCreate(machine, record, true, ctx);
 							if (existing) return existing;

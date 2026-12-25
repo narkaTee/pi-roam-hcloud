@@ -16,6 +16,9 @@ import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { Connection, Vm, type VmId } from "../contract.ts";
 import { LABEL } from "../cloud.ts";
 
+import { CatalogQuery } from "../catalog-contract.ts";
+import { catalog, catalogResponse } from "./catalog-fixture.ts";
+
 test("real Pi plugin makes a machine, reconciles a timed-out create, and destroys the owned server", async (t) => {
 	const scratch = await mkdtemp(join(tmpdir(), "prhc-test-"));
 	const root = fileURLToPath(new URL("../", import.meta.url));
@@ -103,6 +106,11 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, and destroy
 					server = undefined;
 					return new Response(null, { status: 204 });
 				}
+				const catalogData = catalogResponse(url);
+				if (catalogData) {
+					assert.equal(auth, `Bearer ${firstToken}`);
+					return catalogData;
+				}
 				return url.pathname === "/v1/servers"
 					? Response.json({ servers: server ? [server] : [] })
 					: server
@@ -131,6 +139,8 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, and destroy
 			assert.equal(settings.configured.value, false);
 			await settings.saveToken({ token: firstToken }, ctx);
 			await until(settings.configured, (configured) => configured, ctx);
+			const query = await ctx.get(CatalogQuery, {});
+			assert.deepEqual(await query.load(ctx), catalog);
 			const initialCalls = calls;
 			const { thing } = await make.makeThing(
 				{

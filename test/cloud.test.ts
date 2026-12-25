@@ -8,6 +8,8 @@ import {
 	LABEL,
 } from "../cloud.ts";
 
+import { catalog, catalogResponse, types } from "./catalog-fixture.ts";
+
 const KEY =
 	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBfaQ7eW3ANzfjlqv2IKUKLDI4xJ5V1MTpa68aF5AAPY";
 
@@ -73,4 +75,49 @@ test("lookup and delete refuse a server without the VM's ownership label", async
 	});
 	await assert.rejects(api.find("pi-x", "ours"), /does not own/);
 	await assert.rejects(api.delete(other, "ours"), /Refusing to delete/);
+});
+
+test("catalog paginates and joins project prices, available plans, IPv4 and Debian image architecture", async () => {
+	const api = new Cloud("fake-token", async (input, init) => {
+		assert.equal(init?.method, "GET");
+		const url = new URL(String(input));
+		if (url.pathname === "/v1/server_types") {
+			assert.equal(url.searchParams.get("per_page"), "50");
+			if (url.searchParams.get("page") === "1") {
+				return Response.json({
+					server_types: types.slice(0, 2),
+					meta: { pagination: { next_page: 2 } },
+				});
+			}
+			assert.equal(url.searchParams.get("page"), "2");
+			return Response.json({
+				server_types: [
+					types[2],
+					{
+						...types[0],
+						id: 4,
+						name: "unknown-architecture",
+						architecture: "unknown",
+					},
+					{ ...types[0], id: 5, name: "unpriced" },
+				],
+			});
+		}
+		if (url.pathname === "/v1/images")
+			assert.equal(url.searchParams.get("name"), "debian-13");
+		const response = catalogResponse(url);
+		assert.ok(response, `unexpected ${url.pathname}`);
+		return response;
+	});
+	const result = await api.catalog();
+	assert.deepEqual(result, catalog);
+	assert.equal(result.currency, "EUR");
+	assert.deepEqual(result.offers[0]?.total, {
+		hourly: "0.0074",
+		monthly: "4.59",
+	});
+	assert.equal(
+		result.offers.find((offer) => offer.serverType === "cax11")?.available,
+		false,
+	);
 });

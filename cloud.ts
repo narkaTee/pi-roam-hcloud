@@ -2,6 +2,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isIP } from "node:net";
 import { guestProgram, guestUnit } from "./bootstrap.ts";
 import { firewallRules, firewallUnit } from "./firewall.ts";
+import {
+	buildCatalog,
+	type CloudImage,
+	type CloudLocation,
+	type CloudPricing,
+	type CloudType,
+} from "./catalog.ts";
 import type { Plan } from "./contract.ts";
 
 const API = "https://api.hetzner.cloud/v1";
@@ -125,6 +132,43 @@ export class Cloud {
 		return response.status === 204
 			? (undefined as T)
 			: ((await response.json()) as T);
+	}
+
+	private async list<T>(path: string, key: string, filter = {}): Promise<T[]> {
+		const rows: T[] = [];
+		for (let page = 1; page <= 20; page++) {
+			const params = new URLSearchParams({
+				...filter,
+				per_page: "50",
+				page: String(page),
+			});
+			const response = await this.request<
+				Record<string, unknown> & {
+					meta?: { pagination?: { next_page?: number | null } };
+				}
+			>("GET", `${path}?${params}`);
+			if (!Array.isArray(response[key]))
+				throw new Error("Hetzner returned an incomplete catalog.");
+			rows.push(...(response[key] as T[]));
+			const next = response.meta?.pagination?.next_page;
+			if (next == null) return rows;
+			if (next !== page + 1)
+				throw new Error("Hetzner returned unexpected catalog pagination.");
+		}
+		throw new Error("Hetzner catalog exceeded its page limit.");
+	}
+
+	async catalog() {
+		const [locations, types, { pricing }, images] = await Promise.all([
+			this.list<CloudLocation>("/locations", "locations"),
+			this.list<CloudType>("/server_types", "server_types"),
+			this.request<{ pricing: CloudPricing }>("GET", "/pricing"),
+			this.list<CloudImage>("/images", "images", {
+				type: "system",
+				name: IMAGE,
+			}),
+		]);
+		return buildCatalog(locations, types, pricing, images, IMAGE);
 	}
 
 	/** Checks authentication without creating, changing or deleting cloud resources. */

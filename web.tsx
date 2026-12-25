@@ -7,6 +7,7 @@ import {
 	InlineCode,
 	Input,
 	Stack,
+	Text,
 } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
@@ -36,9 +37,16 @@ import {
 	type VmView,
 } from "./contract.ts";
 
+import {
+	CatalogSelect,
+	CatalogStatus,
+	OfferDetails,
+	quote,
+	useCatalog,
+} from "./catalog-view.tsx";
+
 export const VM_READ = ["plan", "vm"] as const;
 export const CONNECTION_READ = ["configured"] as const;
-const slug = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const fingerprintPattern = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const PHASE_LABEL = {
 	new: "stateNew",
@@ -52,40 +60,114 @@ const PHASE_LABEL = {
 
 export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 	const { t } = useMessages(messages);
-	const [location, setLocation] = useState(prefill?.location ?? "fsn1");
-	const [serverType, setServerType] = useState(prefill?.serverType ?? "cx23");
+	const me = useMe();
+	const owner = me?.kind === "person" && me.owner;
+	const query = useCatalog(owner);
+	const { catalog } = query;
+	const [locationChoice, setLocation] = useState(prefill?.location ?? "fsn1");
+	const [typeChoice, setServerType] = useState(prefill?.serverType ?? "cx23");
+	const location =
+		catalog?.locations.find((row) => row.name === locationChoice)?.name ?? null;
+	const offers =
+		catalog?.offers.filter((offer) => offer.location === location) ?? [];
+	const picked = offers.find(
+		(offer) => offer.serverType === typeChoice && offer.available,
+	);
 	useMakeState(
 		onState,
 		() =>
-			slug.test(location) && slug.test(serverType)
-				? { kind: "ready", input: { location, serverType } }
-				: { kind: "missing", line: t("makeMissing") },
-		[location, serverType, t],
+			picked
+				? {
+						kind: "ready",
+						input: { location: picked.location, serverType: picked.serverType },
+					}
+				: !me || query.loading
+					? { kind: "waiting" }
+					: {
+							kind: "missing",
+							line: t(owner ? "makeMissing" : "ownerCatalog"),
+						},
+		[picked, me, query.loading, owner, t],
 	);
 	return (
 		<Stack align="stretch" gap="small">
 			<RowNote>{t("makeHint")}</RowNote>
-			<Field.Root>
-				<Field.Label>{t("location")}</Field.Label>
-				<Input
-					autoComplete="off"
-					autoCapitalize="none"
-					disabled={blocked}
-					onValueChange={setLocation}
-					value={location}
-				/>
-			</Field.Root>
-			<Field.Root>
-				<Field.Label>{t("serverType")}</Field.Label>
-				<Input
-					autoComplete="off"
-					autoCapitalize="none"
-					disabled={blocked}
-					onValueChange={setServerType}
-					value={serverType}
-				/>
-			</Field.Root>
+			{me && !owner ? (
+				<RowNote>{t("ownerCatalog")}</RowNote>
+			) : !catalog ? (
+				<CatalogStatus query={query} />
+			) : (
+				<>
+					<CatalogSelect
+						label={t("location")}
+						placeholder={t("pickLocation")}
+						value={location}
+						disabled={blocked}
+						items={catalog.locations.map(({ name, city, country }) => ({
+							value: name,
+							label: t("locationOption", city, country, name),
+						}))}
+						onPick={(next) => {
+							if (next !== location) {
+								setLocation(next);
+								setServerType("");
+							}
+						}}
+					/>
+					<CatalogSelect
+						label={t("serverType")}
+						placeholder={t("pickServerType")}
+						value={picked?.serverType ?? null}
+						disabled={blocked || !offers.length}
+						items={offers.map((offer) => ({
+							value: offer.serverType,
+							label: offer.serverType.toUpperCase(),
+							disabled: !offer.available,
+							details: (
+								<>
+									<Text>
+										{t("hardware", offer.cores, offer.memory, offer.disk)}
+									</Text>
+									<Text>
+										{t(
+											"ratePair",
+											quote(catalog.currency, offer.total.hourly),
+											quote(catalog.currency, offer.total.monthly),
+										)}
+									</Text>
+									{!offer.available && <Text>{t("unavailable")}</Text>}
+								</>
+							),
+						}))}
+						onPick={setServerType}
+					/>
+					{location && !offers.some((offer) => offer.available) && (
+						<RowNote>{t("noOffers")}</RowNote>
+					)}
+					{picked && (
+						<OfferDetails offer={picked} currency={catalog.currency} />
+					)}
+				</>
+			)}
 		</Stack>
+	);
+}
+
+function PlanQuote({ plan }: { plan: Plan }) {
+	const { t } = useMessages(messages);
+	const query = useCatalog(true);
+	if (!query.catalog) return <CatalogStatus query={query} />;
+	const offer = query.catalog.offers.find(
+		(item) =>
+			item.location === plan.location && item.serverType === plan.serverType,
+	);
+	return offer ? (
+		<>
+			<OfferDetails offer={offer} currency={query.catalog.currency} />
+			{!offer.available && <RowNote>{t("unavailable")}</RowNote>}
+		</>
+	) : (
+		<RowNote>{t("quoteUnavailable")}</RowNote>
 	);
 }
 
@@ -190,6 +272,7 @@ export function VmSettings({
 						))}
 					{canProvision && (
 						<>
+							<PlanQuote plan={plan} />
 							<RowNote>{t("provisionHint")}</RowNote>
 							<Stack align="start">
 								<Button

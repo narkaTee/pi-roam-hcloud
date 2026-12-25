@@ -29,7 +29,34 @@ export const messages = hcloud.messages({
 		debian: "Debian 13",
 		makeHint:
 			"Creating this entry does not start billing. Provision the server from its settings afterward.",
-		makeMissing: "Enter a Hetzner location and server type.",
+		makeMissing: "Select an available Hetzner server type and location.",
+		ownerCatalog:
+			"Only the Pi owner can select plans from the Hetzner project.",
+		catalogLoading: "Loading current Hetzner plans and prices…",
+		catalogFailed:
+			"Could not load Hetzner’s catalog. Check your API token in Global Settings → Hetzner Cloud connection.",
+		retryCatalog: "Retry catalog",
+		pickLocation: "Select a location",
+		pickServerType: "Select a server type",
+		noOffers:
+			"No priced Debian 13 server types are currently available in this location.",
+		quoteUnavailable:
+			"This saved plan is no longer listed with a price in this location.",
+		unavailable: "Currently unavailable",
+		locationOption: (city: string, country: string, code: string) =>
+			`${city}, ${country} (${code})`,
+		resources: "Resources",
+		hardware: (cpu: number, memory: number, disk: number) =>
+			`${cpu} vCPU · ${memory} GB RAM · ${disk} GB disk`,
+		architecture: "Architecture",
+		cpuType: "CPU type",
+		dedicatedCpu: "Dedicated",
+		sharedCpu: "Shared",
+		hourly: "Hourly total",
+		monthly: "Monthly cap",
+		ratePair: (hour: string, month: string) => `${hour}/h · ${month}/mo`,
+		quoteNote: (hour: string, month: string) =>
+			`Includes tax and public IPv4 (${hour}/h · ${month}/mo). Traffic overages are not included.`,
 		status: "Status",
 		stateNew: "Not provisioned",
 		stateProvisioning: "Provisioning",

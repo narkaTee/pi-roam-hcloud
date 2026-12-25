@@ -1,3 +1,4 @@
+import { CatalogQuery } from "./catalog-contract.ts";
 import {
 	type Caller,
 	contribute,
@@ -7,6 +8,7 @@ import {
 	type PiRoamPrincipal,
 } from "@earendil-works/pi-roam/v1";
 import {
+	admitOwner,
 	callerKey,
 	OwnerAccess,
 	thingServer,
@@ -40,6 +42,14 @@ async function requireOwner(
 
 export default defineFacet((host) => {
 	serveRuntime(host);
+	host.serve(
+		CatalogQuery,
+		(_params, _principal, _admitted, self) => {
+			const runtime = self.get(Runtime, {});
+			return { load: (ctx) => runtime.catalog(ctx) };
+		},
+		{ admit: admitOwner },
+	);
 	thingServer(host, Connection, {
 		implement: ({ thing, caller, self }) => {
 			const runtime = self.get(Runtime, {});
