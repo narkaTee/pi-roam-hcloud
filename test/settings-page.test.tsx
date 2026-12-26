@@ -252,9 +252,10 @@ test("manual SSH verification remains available inside the native disclosure", a
 	await waitFor(() => assert.deepEqual(on.log.calls.find(({ method }) => method === "verify")?.args, { fingerprint }));
 });
 
-test("destroy uses the native confirmation sheet and waits for confirmation", async () => {
+test("destroy recommends cloud cleanup and waits for native confirmation", async () => {
 	const on = await opened();
 	on.render(<MachineView />);
+	await on.screen.findByText("Prefer Destroy VM. Pi Roam’s Delete can only attempt cleanup once.");
 	await on.user.click(await on.screen.findByRole("button", { name: "Destroy VM" }));
 	const dialog = await on.screen.findByRole("dialog", {
 		name: "Destroy this VM?",

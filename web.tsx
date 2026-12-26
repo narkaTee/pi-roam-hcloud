@@ -343,7 +343,7 @@ export function VmSettings({ held, readOnly, thing, workspace }: ThingSettingsPr
 					</RowList>
 				</Stack>
 				{canDestroy && (
-					<Stack align="start">
+					<Stack align="start" gap="xSmall">
 						<Button
 							hierarchy="secondary"
 							semantic="negative"
@@ -352,6 +352,7 @@ export function VmSettings({ held, readOnly, thing, workspace }: ThingSettingsPr
 						>
 							{destroyLabel}
 						</Button>
+						{!entryOnly && <RowNote>{t("destroyHint")}</RowNote>}
 					</Stack>
 				)}
 			</Stack>

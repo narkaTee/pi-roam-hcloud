@@ -83,6 +83,7 @@ export const messages = hcloud.messages({
 		workFolder: "Working folder",
 		workFolderHint: "Select this machine and folder when starting a session.",
 		destroy: "Destroy VM",
+		destroyHint: "Prefer Destroy VM. Pi Roam’s Delete can only attempt cleanup once.",
 		retryDestroy: "Retry deletion",
 		removeEntry: "Remove VM entry",
 		removeEntryTitle: "Remove this VM entry?",
