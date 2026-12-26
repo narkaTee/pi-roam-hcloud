@@ -23,13 +23,14 @@ import {
 import { callerOfPrincipal, givesTo, OneThing, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { machineAvailable, machineGone, reconnectMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { AgentPool } from "./agent-pool.ts";
 import { BootstrapTrustError } from "./bootstrap.ts";
 import { Catalog } from "./catalog-contract.ts";
 import { Cloud, FIREWALL_LABEL, FIREWALL_VERSION, publicIp } from "./cloud.ts";
 import { ApiToken, Connection, canProvision, Fingerprint, messages, Plan, Vm, VmId, VmView } from "./contract.ts";
 import type { GuestConnection } from "./guest.ts";
 import { hcloud } from "./plugin.ts";
-import { type Agent, generateKey, openAgent } from "./ssh.ts";
+import { generateKey, openAgent } from "./ssh.ts";
 import { Target, Targets } from "./targets-contract.ts";
 
 import { type CloudTransition, ensureServer, needsCloudCleanup, removeServer } from "./vm-lifecycle.ts";
@@ -122,14 +123,14 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>, guest: GuestConne
 		const locks = new Map<VmId, Promise<unknown>>();
 		const pool = self.open(
 			async () => ({
-				agents: new Map<VmId, Agent>(),
+				agents: new AgentPool(),
 				bootstraps: new Map<VmId, AbortController>(),
 				closed: false,
 			}),
 			async (value) => {
 				value.closed = true;
 				for (const controller of value.bootstraps.values()) controller.abort();
-				await Promise.allSettled([...value.agents.values()].map((agent) => agent.close()));
+				await value.agents.closeAll();
 			},
 		);
 		const serial = <T>(machine: VmId, job: () => Promise<T>): Promise<T> => {
@@ -215,31 +216,17 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>, guest: GuestConne
 			change(machine, ctx, (draft) => {
 				Object.assign(draft.vm, { phase, detail });
 			});
-		const closeAgent = async (machine: VmId) => {
-			const agent = pool.value.agents.get(machine);
-			pool.value.agents.delete(machine);
-			await agent?.close();
-		};
-		const prepared = async (machine: VmId, record: Record, hostKey: string, ctx: Context) => {
-			const value = pool.value;
-			const existing = value.agents.get(machine);
-			if (existing?.alive()) return existing.target;
-			await closeAgent(machine);
-			const agent = await withSecret(
-				secrets,
-				{ thing: machine, token: record.keyToken },
-				(key) => openAgent(record.vm.ip, hostKey, record.publicKey, key),
-				ctx,
+		const prepared = (machine: VmId, record: Record, hostKey: string, ctx: Context) =>
+			pool.value.agents.getOrOpen(machine, () =>
+				withSecret(
+					secrets,
+					{ thing: machine, token: record.keyToken },
+					(key) => openAgent(record.vm.ip, hostKey, record.publicKey, key),
+					ctx,
+				),
 			);
-			if (value.closed) {
-				await agent.close();
-				throw new Error("Hetzner plugin is closing.");
-			}
-			value.agents.set(machine, agent);
-			return agent.target;
-		};
 		const finishConnection = async (machine: VmId, record: Record, hostKey: string, ctx: Ctx<PiRoamPrincipal>) => {
-			await closeAgent(machine);
+			await pool.value.agents.close(machine);
 			try {
 				const target = await prepared(machine, record, hostKey, ctx);
 				await guest.check(target, ctx);
@@ -258,7 +245,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>, guest: GuestConne
 					Object.assign(draft.vm, { phase: "ready", detail: "" });
 				});
 			} catch (error) {
-				await closeAgent(machine);
+				await pool.value.agents.close(machine);
 				throw error;
 			}
 			if (record.bootstrapToken)
@@ -333,7 +320,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>, guest: GuestConne
 			try {
 				pool.value.bootstraps.get(machine)?.abort();
 				await reconnectMachine(machine, ctx);
-				await closeAgent(machine);
+				await pool.value.agents.close(machine);
 				if (needsCloudCleanup(record)) {
 					await cloud(machine, record, ctx, (api) =>
 						removeServer(api, record, (transition) => recordCloud(machine, transition, ctx)),
@@ -520,7 +507,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>, guest: GuestConne
 					const record = await records.get(machine, ctx);
 					if (record) {
 						pool.value.bootstraps.get(machine)?.abort();
-						await closeAgent(machine);
+						await pool.value.agents.close(machine);
 						await retireCloud(machine, record, ctx);
 						await secrets.keepOnly({ thing: machine }, ctx);
 					}
