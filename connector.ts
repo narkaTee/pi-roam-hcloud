@@ -11,16 +11,10 @@ import { keptTerminals, type MachineConnector } from "@earendil-works/pi-roam/v1
 import { Vm, type VmId } from "./contract.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Target } from "./targets-contract.ts";
+import { vmEnvId, vmSshOptions } from "./vm-ssh.ts";
 
 function open(target: Target) {
-	return sshConnection({
-		...target,
-		binary: (remote) => {
-			const daemon = piEnvDaemons().for(remote);
-			if (!daemon) throw new Error(`No pi-env daemon for ${remote.platform}-${remote.arch}.`);
-			return daemon;
-		},
-	}).connection;
+	return sshConnection(vmSshOptions(target, piEnvDaemons)).connection;
 }
 
 export async function probe(target: Target, ctx: Context): Promise<void> {
@@ -46,7 +40,7 @@ export function connector(runtime: Reference<typeof Runtime>): MachineConnector 
 				);
 				const env = new RemoteExecutionEnv({
 					connection,
-					id: `narkatee.hcloud:${machine}`,
+					id: vmEnvId(machine),
 					cwd: "/",
 				});
 				const home = await placedFolder(env, info.home, ctx);

@@ -13,6 +13,7 @@ import { thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Vm, type VmId } from "./contract.ts";
 import { hcloud } from "./plugin.ts";
 import { Targets } from "./targets-contract.ts";
+import { vmEnvId, vmSshOptions } from "./vm-ssh.ts";
 
 function connections() {
 	const kept = new Map<
@@ -36,14 +37,7 @@ function connections() {
 			if (entry?.signature === signature) return entry;
 			entry?.http.close();
 			entry?.connection.close();
-			const { connection } = sshConnection({
-				...target,
-				binary: (remote) => {
-					const binary = piEnvDaemons().for(remote);
-					if (!binary) throw new Error(`No pi-env daemon for ${remote.platform}-${remote.arch}.`);
-					return binary;
-				},
-			});
+			const { connection } = sshConnection(vmSshOptions(target, piEnvDaemons));
 			const next = { signature, connection, http: connectionFetch(connection) };
 			kept.set(machine, next);
 			return next;
@@ -72,7 +66,7 @@ export default defineFacet((host, self) => {
 				env: async (machine, workspace, location, ctx) =>
 					new RemoteExecutionEnv({
 						connection: (await service.value.get(machine as VmId, workspace, ctx)).connection,
-						id: `narkatee.hcloud:${machine}`,
+						id: vmEnvId(machine),
 						cwd: location.folder,
 					}),
 				process: async (machine, workspace, location, options, ctx) =>
