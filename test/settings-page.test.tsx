@@ -154,7 +154,7 @@ test("location filters the plans and shows resources and total prices before cre
 	await waitFor(() =>
 		assert.deepEqual(state, {
 			kind: "ready",
-			input: { location: "hel1", serverType: "cx33" },
+			input: { location: "hel1", serverType: "cx33", image: "debian-13" },
 		}),
 	);
 	assert.ok(within(on.screen.getByRole("list")).getByText("4 vCPU · 8 GB RAM · 80 GB disk"));
@@ -177,7 +177,7 @@ test("Arm64 filters out x86 plans, clears the previous selection, and submits th
 	await waitFor(() =>
 		assert.deepEqual(state, {
 			kind: "ready",
-			input: { location: "fsn1", serverType: "cx23" },
+			input: { location: "fsn1", serverType: "cx23", image: "debian-13" },
 		}),
 	);
 	const architecture = await on.screen.findByRole("combobox", { name: "Architecture" });
@@ -191,13 +191,17 @@ test("Arm64 filters out x86 plans, clears the previous selection, and submits th
 	await waitFor(() =>
 		assert.deepEqual(state, {
 			kind: "ready",
-			input: { location: "fsn1", serverType: "cax11" },
+			input: { location: "fsn1", serverType: "cax11", image: "debian-13" },
 		}),
 	);
 	assert.ok(on.screen.getByText("€4.80"));
 	await on.user.click(on.screen.getByRole("combobox", { name: "Location" }));
 	await on.user.click(await on.screen.findByRole("option", { name: /Helsinki/ }));
 	await on.screen.findByText(/No priced Debian 13 plans for Arm64.*Try another location/);
+	await waitFor(() => assert.equal(state?.kind, "missing"));
+	await on.user.click(on.screen.getByRole("combobox", { name: "Operating system" }));
+	await on.user.click(await on.screen.findByRole("option", { name: "Ubuntu 24.04 LTS" }));
+	await on.screen.findByText(/No priced Ubuntu 24\.04 LTS plans for Arm64.*in your project/);
 	await waitFor(() => assert.equal(state?.kind, "missing"));
 });
 
@@ -224,13 +228,15 @@ test("the native Make sheet submits the priced plan and hands the new VM back to
 	const submit = await on.screen.findByRole("button", { name: "Make" });
 	await on.screen.findByText("€4.59");
 	assert.ok(on.screen.getByText(/provision a billable Hetzner server/));
+	await on.user.click(on.screen.getByRole("combobox", { name: "Operating system" }));
+	await on.user.click(await on.screen.findByRole("option", { name: "Ubuntu 24.04 LTS" }));
 	await on.user.click(submit);
 	await waitFor(() => assert.deepEqual(added, [{ kind: "thing", thing: machine }]));
 	assert.equal(on.screen.queryByRole("dialog"), null);
 	assert.equal(on.history.url, here);
 	assert.deepEqual(
 		on.log.calls.filter(({ method }) => method === "makeThing").map(({ args }) => args),
-		[{ kind: Vm.name, name: "Hetzner Cloud VM", input: plan }],
+		[{ kind: Vm.name, name: "Hetzner Cloud VM", input: { ...plan, image: "ubuntu-24.04" } }],
 	);
 });
 

@@ -1,4 +1,5 @@
 import type { Catalog, Offer } from "./catalog-contract.ts";
+import { OS_IMAGES, type OsImage } from "./contract.ts";
 
 type Price = { gross: string };
 type Rate = { location: string; price_hourly: Price; price_monthly: Price };
@@ -51,17 +52,23 @@ export function buildCatalog(
 	types: CloudType[],
 	pricing: CloudPricing,
 	images: CloudImage[],
-	image: string,
 ): Catalog {
 	const locationIds = new Set(locations.map((location) => location.name));
-	const supported = new Set(
-		images.filter((row) => row.status === "available" && row.name === image).map((row) => row.architecture),
-	);
+	const supported = new Map<string, OsImage[]>();
+	for (const image of OS_IMAGES) {
+		for (const row of images) {
+			if (row.status !== "available" || row.name !== image) continue;
+			const compatible = supported.get(row.architecture) ?? [];
+			if (!compatible.includes(image)) compatible.push(image);
+			supported.set(row.architecture, compatible);
+		}
+	}
 	const ipv4Prices = pricing.primary_ips.find((item) => item.type === "ipv4")?.prices ?? [];
 	const typePrices = new Map(pricing.server_types.map((entry) => [entry.id, entry.prices]));
 	const offers: Offer[] = [];
 	for (const type of types) {
-		if (!supported.has(type.architecture)) continue;
+		const compatible = supported.get(type.architecture);
+		if (!compatible) continue;
 		for (const location of type.locations ?? []) {
 			if (!locationIds.has(location.name)) continue;
 			const server = rateOf(typePrices.get(type.id)?.find((rate) => rate.location === location.name));
@@ -73,6 +80,7 @@ export function buildCatalog(
 				location: location.name,
 				serverType: type.name,
 				architecture: type.architecture,
+				images: compatible,
 				cpuType: type.cpu_type,
 				cores: type.cores,
 				memory: type.memory,

@@ -2,11 +2,10 @@ import { isIP } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { guestProgram, guestUnit } from "./bootstrap.ts";
 import { buildCatalog, type CloudImage, type CloudLocation, type CloudPricing, type CloudType } from "./catalog.ts";
-import type { Plan } from "./contract.ts";
+import { DEFAULT_IMAGE, type Plan } from "./contract.ts";
 import { firewallRules, firewallUnit } from "./firewall.ts";
 
 const API = "https://api.hetzner.cloud/v1";
-export const IMAGE = "debian-13";
 export const USER = "piworker";
 export const LABEL = "pi-roam-vm";
 export const FIREWALL_LABEL = "pi-roam-firewall";
@@ -149,13 +148,10 @@ export class Cloud {
 				this.list<CloudLocation>("/locations", "locations", signal),
 				this.list<CloudType>("/server_types", "server_types", signal),
 				this.request<{ pricing: CloudPricing }>("GET", "/pricing", undefined, signal),
-				this.list<CloudImage>("/images", "images", signal, {
-					type: "system",
-					name: IMAGE,
-				}),
+				this.list<CloudImage>("/images", "images", signal, { type: "system" }),
 			]);
 			signal.throwIfAborted();
-			return buildCatalog(locations, types, pricing, images, IMAGE);
+			return buildCatalog(locations, types, pricing, images);
 		} finally {
 			stop.abort();
 		}
@@ -179,7 +175,7 @@ export class Cloud {
 		const { server } = await this.request<{ server: Server }>("POST", "/servers", {
 			name,
 			labels: { [LABEL]: owner, [FIREWALL_LABEL]: FIREWALL_VERSION },
-			image: IMAGE,
+			image: plan.image ?? DEFAULT_IMAGE,
 			location: plan.location,
 			server_type: plan.serverType,
 			start_after_create: true,

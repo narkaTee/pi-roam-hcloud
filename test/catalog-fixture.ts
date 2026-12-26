@@ -57,8 +57,11 @@ export const pricing: CloudPricing = {
 export const images: CloudImage[] = [
 	{ name: "debian-13", architecture: "x86", status: "available" },
 	{ name: "debian-13", architecture: "arm", status: "available" },
+	{ name: "ubuntu-24.04", architecture: "x86", status: "available" },
+	{ name: "ubuntu-24.04", architecture: "arm", status: "unavailable" },
+	{ name: "other-os", architecture: "unknown", status: "available" },
 ];
-export const catalog = buildCatalog(locations, types, pricing, images, "debian-13");
+export const catalog = buildCatalog(locations, types, pricing, images);
 export function catalogResponse(url: URL): Response | undefined {
 	switch (url.pathname) {
 		case "/v1/locations":

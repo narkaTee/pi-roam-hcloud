@@ -25,10 +25,11 @@ export const messages = hcloud.messages({
 		machineConnection: "Connection",
 		location: "Location",
 		serverType: "Server type",
-		image: "Image",
+		operatingSystem: "Operating system",
 		debian: "Debian 13",
+		ubuntu: "Ubuntu 24.04 LTS",
 		makeHint: "Click Make to provision a billable Hetzner server. Billing continues until you delete it.",
-		makeMissing: "Select an available Hetzner server type and location.",
+		makeMissing: "Select an available server type and location for this operating system.",
 		ownerCatalog: "Only the Pi owner can select plans from the Hetzner project.",
 		catalogLoading: "Loading current Hetzner plans and prices…",
 		catalogFailed:
@@ -36,11 +37,11 @@ export const messages = hcloud.messages({
 		retryCatalog: "Retry catalog",
 		pickLocation: "Select a location",
 		pickServerType: "Select a server type",
-		noOffers: "No priced Debian 13 server types are currently available in this location.",
-		noArchitectureOffers: (architecture: string) =>
-			`No priced Debian 13 plans for ${architecture} are currently available in your project.`,
-		noArchitectureOffersHere: (architecture: string) =>
-			`No priced Debian 13 plans for ${architecture} are currently available here. Try another location.`,
+		noOffers: (os: string) => `No priced ${os} plans are currently available in this location.`,
+		noArchitectureOffers: (os: string, architecture: string) =>
+			`No priced ${os} plans for ${architecture} are currently available in your project.`,
+		noArchitectureOffersHere: (os: string, architecture: string) =>
+			`No priced ${os} plans for ${architecture} are currently available here. Try another location.`,
 		quoteUnavailable: "This saved plan is no longer listed with a price in this location.",
 		unavailable: "Currently unavailable",
 		locationOption: (city: string, country: string, code: string) => `${city}, ${country} (${code})`,
@@ -103,7 +104,12 @@ export const messages = hcloud.messages({
 
 export const Slug = str({ min: 1, max: 40, pattern: "^[a-z0-9][a-z0-9-]*$" });
 export const Fingerprint = str({ pattern: "^SHA256:[A-Za-z0-9+/]{43}$" });
-export const Plan = obj({ location: Slug, serverType: Slug });
+export const DEFAULT_IMAGE = "debian-13";
+export const OS_IMAGES = [DEFAULT_IMAGE, "ubuntu-24.04"] as const;
+export const OsImage = oneOf(...OS_IMAGES);
+export type OsImage = Static<typeof OsImage>;
+// Older VM records did not store an image and always used Debian 13.
+export const Plan = obj({ location: Slug, serverType: Slug, image: opt(OsImage) });
 export type Plan = Static<typeof Plan>;
 export const VmView = obj({
 	phase: oneOf("new", "provisioning", "verify", "ready", "destroying", "destroyed", "error"),

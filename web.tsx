@@ -21,7 +21,19 @@ import {
 import { MachineSettingsExtras } from "@earendil-works/pi-roam/v1/web/environments";
 import { useRef, useState } from "react";
 import { CatalogSelect, CatalogStatus, OfferDetails, quote, useCatalog } from "./catalog-view.tsx";
-import { Connection, canProvision, messages, type Plan, Vm, type VmView } from "./contract.ts";
+import {
+	Connection,
+	canProvision,
+	DEFAULT_IMAGE,
+	messages,
+	OS_IMAGES,
+	type OsImage,
+	type Plan,
+	Vm,
+	type VmView,
+} from "./contract.ts";
+
+const IMAGE_LABEL = { "debian-13": "debian", "ubuntu-24.04": "ubuntu" } as const satisfies Record<OsImage, string>;
 
 export const VM_READ = ["plan", "vm"] as const;
 export const CONNECTION_READ = ["configured"] as const;
@@ -42,6 +54,8 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 	const owner = me?.kind === "person" && me.owner;
 	const query = useCatalog(owner);
 	const { catalog } = query;
+	const [image, setImage] = useState(prefill?.image ?? DEFAULT_IMAGE);
+	const os = t(IMAGE_LABEL[image]);
 	const [architecture, setArchitecture] = useState("all");
 	const [locationChoice, setLocation] = useState(prefill?.location ?? "fsn1");
 	const [typeChoice, setServerType] = useState(prefill?.serverType ?? "cx23");
@@ -49,7 +63,9 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 		value === "arm" ? t("armArchitecture") : value === "x86" ? t("x86Architecture") : value;
 	const location = catalog?.locations.find((row) => row.name === locationChoice)?.name ?? null;
 	const matching =
-		catalog?.offers.filter((offer) => architecture === "all" || offer.architecture === architecture) ?? [];
+		catalog?.offers.filter(
+			(offer) => offer.images.includes(image) && (architecture === "all" || offer.architecture === architecture),
+		) ?? [];
 	const availableLocations = new Set(matching.filter((offer) => offer.available).map((offer) => offer.location));
 	const offers = matching.filter((offer) => offer.location === location);
 	const picked = offers.find((offer) => offer.serverType === typeChoice && offer.available);
@@ -59,7 +75,7 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 			owner && picked
 				? {
 						kind: "ready",
-						input: { location: picked.location, serverType: picked.serverType },
+						input: { location: picked.location, serverType: picked.serverType, image },
 					}
 				: !me || query.loading
 					? { kind: "waiting" }
@@ -67,10 +83,10 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 							kind: "missing",
 							line: t(owner ? "makeMissing" : "ownerCatalog"),
 						},
-		[picked, me, query.loading, owner, t],
+		[picked, image, me, query.loading, owner, t],
 	);
 	return (
-		<Stack align="stretch" gap="small">
+		<Stack align="stretch" gap="small" style={{ paddingBlockEnd: "0.75rem" }}>
 			<RowNote>{t("makeHint")}</RowNote>
 			{me && !owner ? (
 				<RowNote>{t("ownerCatalog")}</RowNote>
@@ -78,6 +94,19 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 				<CatalogStatus query={query} />
 			) : (
 				<>
+					<CatalogSelect
+						label={t("operatingSystem")}
+						placeholder={t("operatingSystem")}
+						value={image}
+						disabled={blocked}
+						items={OS_IMAGES.map((value) => ({ value, label: t(IMAGE_LABEL[value]) }))}
+						onPick={(next) => {
+							const selected = OS_IMAGES.find((value) => value === next);
+							if (!selected || selected === image) return;
+							setImage(selected);
+							if (!picked?.images.includes(selected)) setServerType("");
+						}}
+					/>
 					<CatalogSelect
 						label={t("architecture")}
 						placeholder={t("allArchitectures")}
@@ -105,10 +134,7 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 							value: name,
 							label: t("locationOption", city, country, name),
 							// Keep unavailable locations inspectable, including their disabled offers.
-							details:
-								architecture !== "all" && !availableLocations.has(name) ? (
-									<Text>{t("unavailable")}</Text>
-								) : undefined,
+							details: !availableLocations.has(name) ? <Text>{t("unavailable")}</Text> : undefined,
 						}))}
 						onPick={(next) => {
 							if (next !== location) {
@@ -144,14 +170,14 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 						onPick={setServerType}
 					/>
 					{architecture !== "all" && !availableLocations.size ? (
-						<RowNote>{t("noArchitectureOffers", architectureLabel(architecture))}</RowNote>
+						<RowNote>{t("noArchitectureOffers", os, architectureLabel(architecture))}</RowNote>
 					) : (
 						location &&
 						!availableLocations.has(location) && (
 							<RowNote>
 								{architecture === "all"
-									? t("noOffers")
-									: t("noArchitectureOffersHere", architectureLabel(architecture))}
+									? t("noOffers", os)
+									: t("noArchitectureOffersHere", os, architectureLabel(architecture))}
 							</RowNote>
 						)
 					)}
@@ -167,7 +193,10 @@ function PlanQuote({ plan }: { plan: Plan }) {
 	const query = useCatalog(true);
 	if (!query.catalog) return <CatalogStatus query={query} />;
 	const offer = query.catalog.offers.find(
-		(item) => item.location === plan.location && item.serverType === plan.serverType,
+		(item) =>
+			item.location === plan.location &&
+			item.serverType === plan.serverType &&
+			item.images.includes(plan.image ?? DEFAULT_IMAGE),
 	);
 	return offer ? (
 		<>
@@ -307,7 +336,7 @@ export function VmSettings({ held, readOnly, thing, workspace }: ThingSettingsPr
 				<Stack align="stretch" gap="small">
 					<RowHeading>{t("machinePlan")}</RowHeading>
 					<RowList>
-						<ValueRow label={t("image")} value={t("debian")} />
+						<ValueRow label={t("operatingSystem")} value={t(IMAGE_LABEL[plan.image ?? DEFAULT_IMAGE])} />
 						<ValueRow label={t("location")} value={plan.location} />
 						<ValueRow label={t("serverType")} value={plan.serverType} />
 						{vm.cloudName && <ValueRow label={t("cloudName")} value={<InlineCode>{vm.cloudName}</InlineCode>} />}

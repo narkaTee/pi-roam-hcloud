@@ -18,13 +18,14 @@ test("cloud-init locks down SSH and requires sshguard to start before reporting 
 	assert.throws(() => cloudInit(`${KEY}\nmalformed`), /Invalid generated/);
 });
 
-test("create marks the Debian 13 VM as having the guest firewall", async () => {
+test("create uses the selected OS image and defaults older plans to Debian 13", async () => {
+	const images: string[] = [];
 	const api = new Cloud("fake-token", async (url, init) => {
 		assert.equal(url, "https://api.hetzner.cloud/v1/servers");
 		assert.equal(init?.method, "POST");
 		assert.equal(init?.redirect, "error");
 		const body = JSON.parse(String(init?.body));
-		assert.equal(body.image, "debian-13");
+		images.push(body.image);
 		assert.equal(body.location, "fsn1");
 		assert.deepEqual(body.labels, {
 			[LABEL]: "ownership",
@@ -38,7 +39,10 @@ test("create marks the Debian 13 VM as having the guest firewall", async () => {
 		assert.ok(!body.user_data.includes("fake-token"));
 		return Response.json({ server: { id: 13 } });
 	});
-	assert.equal((await api.create("pi-x", "ownership", { location: "fsn1", serverType: "cx23" }, KEY)).id, 13);
+	const plan = { location: "fsn1", serverType: "cx23" };
+	assert.equal((await api.create("pi-x", "ownership", plan, KEY)).id, 13);
+	assert.equal((await api.create("pi-x", "ownership", { ...plan, image: "ubuntu-24.04" }, KEY)).id, 13);
+	assert.deepEqual(images, ["debian-13", "ubuntu-24.04"]);
 });
 
 test("lookup and delete refuse a server without the VM's ownership label", async () => {
@@ -57,7 +61,7 @@ test("lookup and delete refuse a server without the VM's ownership label", async
 	await assert.rejects(api.delete(other, "ours"), /Refusing to delete/);
 });
 
-test("catalog paginates and joins project prices, available plans, IPv4 and Debian image architecture", async () => {
+test("catalog paginates and joins project prices, available plans, IPv4 and supported OS images", async () => {
 	const api = new Cloud("fake-token", async (input, init) => {
 		assert.equal(init?.method, "GET");
 		const url = new URL(String(input));
@@ -83,7 +87,7 @@ test("catalog paginates and joins project prices, available plans, IPv4 and Debi
 				],
 			});
 		}
-		if (url.pathname === "/v1/images") assert.equal(url.searchParams.get("name"), "debian-13");
+		if (url.pathname === "/v1/images") assert.equal(url.searchParams.get("type"), "system");
 		const response = catalogResponse(url);
 		assert.ok(response, `unexpected ${url.pathname}`);
 		return response;
@@ -91,6 +95,9 @@ test("catalog paginates and joins project prices, available plans, IPv4 and Debi
 	const result = await api.catalog();
 	assert.deepEqual(result, catalog);
 	assert.equal(result.currency, "EUR");
+	assert.deepEqual(result.offers.find((offer) => offer.serverType === "cx23")?.images, ["debian-13", "ubuntu-24.04"]);
+	assert.deepEqual(result.offers.find((offer) => offer.serverType === "cax11")?.images, ["debian-13"]);
+	assert.ok(!result.offers.some((offer) => offer.architecture === "unknown"));
 	assert.deepEqual(result.offers[0]?.total, {
 		hourly: "0.0074",
 		monthly: "4.59",

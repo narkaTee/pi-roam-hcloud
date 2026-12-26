@@ -1,5 +1,5 @@
 import { arr, bool, int, method, num, obj, Server, type Static, str } from "@earendil-works/pi-roam/v1";
-import { Slug } from "./contract.ts";
+import { OsImage, Slug } from "./contract.ts";
 import { hcloud } from "./plugin.ts";
 
 const Decimal = str({ pattern: "^[0-9]+(\\.[0-9]+)?$", max: 32 });
@@ -8,6 +8,7 @@ export const Offer = obj({
 	location: Slug,
 	serverType: Slug,
 	architecture: str(),
+	images: arr(OsImage),
 	cpuType: str(),
 	cores: int({ min: 1 }),
 	memory: num({ min: 0.1 }),

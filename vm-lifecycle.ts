@@ -1,5 +1,5 @@
 import { type Cloud, CloudError, LABEL } from "./cloud.ts";
-import type { Plan, VmView } from "./contract.ts";
+import { DEFAULT_IMAGE, type Plan, type VmView } from "./contract.ts";
 
 export type CloudTransition =
 	| { kind: "create-attempted" }
@@ -33,14 +33,18 @@ export async function ensureServer(
 	// A known ID can be resumed or cleaned up, but must never be replaced implicitly.
 	if (serverId) throw new Error("Hetzner no longer lists the server for this entry. Use Destroy VM to remove it.");
 	const catalog = await api.catalog();
+	const { location, serverType, image = DEFAULT_IMAGE } = record.plan;
 	if (
 		!catalog.offers.some(
 			(offer) =>
-				offer.location === record.plan.location && offer.serverType === record.plan.serverType && offer.available,
+				offer.location === location &&
+				offer.serverType === serverType &&
+				offer.available &&
+				offer.images.includes(image),
 		)
 	) {
 		throw new Error(
-			"Hetzner no longer lists this server type as available and priced in this location. Choose another plan.",
+			"Hetzner no longer lists an available, priced plan for this server type, location, and operating system. Choose another plan.",
 		);
 	}
 	await track({ kind: "create-attempted" });

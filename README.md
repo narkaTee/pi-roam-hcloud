@@ -17,12 +17,18 @@ In the Hetzner Cloud Console, create an API token with **Read & Write** permissi
 
 ## Use a VM
 
-1. As the Pi owner, open your workspace's **Settings → New → Hetzner Cloud VM**. Choose an architecture, location, and Debian 13 plan. Prices include tax and the required public IPv4 address, but not traffic overages.
+1. As the Pi owner, open your workspace's **Settings → New → Hetzner Cloud VM**. Choose an operating system, architecture, location, and server type. Prices include tax and the required public IPv4 address, but not traffic overages.
 2. Review the quote and click **Make** to create the Pi entry and start provisioning a billable server. Pi Roam verifies the SSH host key automatically. If that fails, copy the `SHA256:…` ED25519 fingerprint from the Hetzner console and use **Verify and connect** in VM Settings. Do not use a fingerprint from an SSH prompt.
 3. Once the VM is **Ready**, select it and `/home/piworker` when starting or moving a session. Clone your repository on the VM if needed.
 4. When finished, use **Destroy VM**. This permanently deletes the server and its disk. Pi Roam keeps the entry until Hetzner confirms deletion, so you can retry if needed.
 
 **Billing and cleanup:** Hetzner bills until the server is deleted. Powering it off, stopping Pi Roam, or uninstalling the plugin does not clean it up. Generic **Delete** removes the Pi entry and only attempts cloud cleanup once, so prefer **Destroy VM**. If provisioning times out, keep the Pi entry and check the server name shown in Settings against the Hetzner console before retrying. If Pi Roam loses access, check for and delete leftover servers in the Hetzner console.
+
+### Supported operating systems
+
+Choose **Debian 13** (the default) or **Ubuntu 24.04 LTS**. The plugin reads Hetzner's live system image catalog (`GET /v1/images`) and only offers plans that match the selected image and CPU architecture. It checks availability again before creating a server.
+
+Other Hetzner images are not offered because the plugin's first boot setup configures OS-specific packages and services for SSH, the firewall, and `sshguard`. Existing VM entries without a saved image are treated as Debian 13.
 
 ## Security
 

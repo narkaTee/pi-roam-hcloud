@@ -86,6 +86,20 @@ test("a definite rejection only clears a first attempt, not a prior ambiguous cr
 	}
 });
 
+test("an unavailable image and CPU combination is rejected before the create attempt", async () => {
+	const { writes, track } = history();
+	await assert.rejects(
+		ensureServer(
+			read,
+			{ ...record, plan: { ...record.plan, serverType: "cax11", image: "ubuntu-24.04" } },
+			unexpected,
+			track,
+		),
+		/available, priced plan.*operating system/,
+	);
+	assert.deepEqual(writes, []);
+});
+
 test("an identified but missing server is never replaced automatically", async () => {
 	const { writes, track } = history();
 	await assert.rejects(

@@ -62,7 +62,8 @@ const defaults: Record = {
 const Records = hcloud.document("records", {
 	schema: Record,
 	keyed: true,
-	version: 3,
+	// Version 4 adds the optional plan image. Older plans remain Debian 13.
+	version: 4,
 	migrate: (old) => {
 		const record = old as Omit<Record, "bootstrapToken"> & {
 			bootstrapToken?: string;
