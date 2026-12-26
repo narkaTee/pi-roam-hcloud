@@ -13,6 +13,7 @@ import {
 	keyed,
 	method,
 	obj,
+	opt,
 	type PiRoamPrincipal,
 	reportError,
 	type Static,
@@ -95,7 +96,7 @@ export const Runtime = hcloud.local("runtime", {
 		catalog: method(undefined, Catalog),
 		saveToken: method(obj({ thing: ThingId, token: ApiToken })),
 		setup: method(obj({ machine: VmId, plan: Plan })),
-		provision: method(OneVm),
+		provision: method(obj({ machine: VmId, afterMake: opt(bool()) })),
 		verify: method(obj({ machine: VmId, fingerprint: Fingerprint })),
 		autoVerify: method(OneVm),
 		destroy: method(OneVm),
@@ -420,6 +421,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>, guest: GuestConne
 							publicKey: key.publicKey,
 							vm: {
 								...defaults.vm,
+								phase: "provisioning",
 								auto: true,
 								cloudName: `pi-${createHash("sha256").update(machine).digest("hex").slice(0, 24)}`,
 							},
@@ -427,9 +429,11 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>, guest: GuestConne
 					);
 					return null;
 				}),
-			provision: ({ machine }, ctx) =>
+			provision: ({ machine, afterMake }, ctx) =>
 				serial(machine, async () => {
 					const record = await read(machine, ctx);
+					// The durable make hook may run again after interruption. Only resume a pending attempt.
+					if (afterMake && record.vm.phase !== "provisioning") return null;
 					if (!canProvision(record.vm)) throw new Error("This VM cannot be provisioned in its current state.");
 					await status(machine, ctx, "provisioning");
 					let mayHaveServer = needsCloudCleanup(record);

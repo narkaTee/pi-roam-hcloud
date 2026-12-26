@@ -3,8 +3,9 @@ import { afterEach, test } from "node:test";
 import { allow, constant, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
-import { type MakeState, useThing } from "@earendil-works/pi-roam/v1/web";
+import { AddThing, type MakeState, useThing } from "@earendil-works/pi-roam/v1/web";
 import { waitFor, within } from "@testing-library/dom";
+import { useState } from "react";
 import { CatalogQuery } from "../catalog-contract.ts";
 import { Connection, type Plan, Vm, type VmView } from "../contract.ts";
 import web, { CONNECTION_READ, ConnectionSettings, VM_READ, VmMake, VmSettings } from "../web.tsx";
@@ -38,6 +39,8 @@ async function opened({ failDelete = false } = {}) {
 			as: { person: owner, name: "Owner", owner: true },
 			builtIns: ["things", "transcript", "mentions", "preferences", "environments"],
 			facets: [{ name: "pi-roam-hcloud", facet: web }],
+			kinds: [Vm],
+			answers: (call) => (call.method === "makeThing" ? { thing: machine } : undefined),
 			tree: {
 				workspace,
 				kind: ids.kind("pi.things.pi"),
@@ -196,6 +199,39 @@ test("Arm64 filters out x86 plans, clears the previous selection, and submits th
 	await on.user.click(await on.screen.findByRole("option", { name: /Helsinki/ }));
 	await on.screen.findByText(/No priced Debian 13 plans for Arm64.*Try another location/);
 	await waitFor(() => assert.equal(state?.kind, "missing"));
+});
+
+test("the native Make sheet submits the priced plan and hands the new VM back to the tab host", async () => {
+	const on = await opened();
+	on.behavior.setMakes(workspace, [Vm.name]);
+	const here = on.history.url;
+	const added: unknown[] = [];
+	function ProvisionPane() {
+		const [adding, setAdding] = useState(true);
+		return adding ? (
+			<AddThing
+				workspace={workspace}
+				onClose={() => setAdding(false)}
+				onAdded={(thing) => {
+					added.push(thing);
+					setAdding(false);
+				}}
+			/>
+		) : null;
+	}
+	on.render(<ProvisionPane />);
+	await on.user.click(await on.screen.findByRole("button", { name: /Hetzner Cloud VM/ }));
+	const submit = await on.screen.findByRole("button", { name: "Make" });
+	await on.screen.findByText("€4.59");
+	assert.ok(on.screen.getByText(/provision a billable Hetzner server/));
+	await on.user.click(submit);
+	await waitFor(() => assert.deepEqual(added, [{ kind: "thing", thing: machine }]));
+	assert.equal(on.screen.queryByRole("dialog"), null);
+	assert.equal(on.history.url, here);
+	assert.deepEqual(
+		on.log.calls.filter(({ method }) => method === "makeThing").map(({ args }) => args),
+		[{ kind: Vm.name, name: "Hetzner Cloud VM", input: plan }],
+	);
 });
 
 test("manual SSH verification remains available inside the native disclosure", async () => {

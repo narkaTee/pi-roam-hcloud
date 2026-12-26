@@ -59,6 +59,10 @@ export function createServer(guest: GuestConnection) {
 				await requireOwner({ kind: "person", person: by.person }, ctx);
 				await (await ctx.get(Runtime, {})).setup({ machine: thing, plan: input }, ctx);
 			},
+			made: async ({ thing }, ctx) => {
+				// Only start billing after the Pi entry commits, so it can track an uncertain create.
+				await (await ctx.get(Runtime, {})).provision({ machine: thing, afterMake: true }, ctx);
+			},
 			deleted: async (thing, ctx) => {
 				await (await ctx.get(Runtime, {})).forget({ machine: thing }, ctx);
 			},

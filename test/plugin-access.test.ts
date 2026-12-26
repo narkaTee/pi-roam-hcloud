@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { withTicks } from "@earendil-works/pi-roam/v1";
+import { until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { ids, person } from "@earendil-works/pi-roam/v1/testing";
 import { CatalogQuery } from "../catalog-contract.ts";
 import { Connection, Vm } from "../contract.ts";
@@ -13,7 +13,9 @@ test("a workspace admin who is not the Pi owner cannot load prices, save a token
 	const cloud = fakeCloud(t);
 	const { thing } = await app.asOwner(async (ctx) => {
 		await (await app.settings(ctx)).saveToken({ token: TOKEN }, ctx);
-		return app.makeVm(ctx);
+		const result = await app.makeVm(ctx);
+		await until(result.vm.vm, (row) => row.phase === "verify", ctx);
+		return result;
 	});
 	const admin = await person(app.pi, { name: "Workspace admin", in: [app.global], role: "admin" }, app.context);
 	const client = await app.pi.client(admin, app.context);
@@ -29,6 +31,15 @@ test("a workspace admin who is not the Pi owner cannot load prices, save a token
 		const vm = withTicks(await ctx.get(Vm.contract, { workspace: app.global, thing }), "manage");
 		assert.ok(vm);
 		await assert.rejects(vm.provision(ctx), /only the Pi owner/i);
+		const make = withTicks(await ctx.get(Workspace, { workspace: app.global }), "make");
+		assert.ok(make);
+		await assert.rejects(
+			make.makeThing(
+				{ kind: Vm.name, name: "Unauthorized VM", input: { location: "fsn1", serverType: "cx23" } },
+				ctx,
+			),
+			/only the Pi owner/i,
+		);
 	}, app.context);
 	assert.equal(cloud.requests.length, initialCalls);
 });

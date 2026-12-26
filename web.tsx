@@ -56,7 +56,7 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 	useMakeState(
 		onState,
 		() =>
-			picked
+			owner && picked
 				? {
 						kind: "ready",
 						input: { location: picked.location, serverType: picked.serverType },

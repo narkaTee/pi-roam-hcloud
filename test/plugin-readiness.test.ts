@@ -15,7 +15,6 @@ test("a VM exposes its pinned SSH target only after guest checks and bootstrap s
 		const { thing, vm } = await app.makeVm(ctx);
 		const target = () =>
 			app.pi.host.root(async (root) => (await root.get(Runtime, {})).target({ machine: thing }, root), app.context);
-		await vm.provision(ctx);
 		await until(vm.vm, (row) => row.phase === "verify" && row.detail.includes(AUTO_UNAVAILABLE), ctx);
 		await assert.rejects(target(), /VM is not ready/);
 

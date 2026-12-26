@@ -27,7 +27,7 @@ export const messages = hcloud.messages({
 		serverType: "Server type",
 		image: "Image",
 		debian: "Debian 13",
-		makeHint: "Creating this entry does not start billing. Provision the server from its settings afterward.",
+		makeHint: "Click Make to provision a billable Hetzner server. Billing continues until you delete it.",
 		makeMissing: "Select an available Hetzner server type and location.",
 		ownerCatalog: "Only the Pi owner can select plans from the Hetzner project.",
 		catalogLoading: "Loading current Hetzner plans and prices…",

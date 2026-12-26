@@ -7,7 +7,7 @@ import { catalog } from "./catalog-fixture.ts";
 import { fakeCloud, INVALID, OTHER, ROTATED, TOKEN } from "./hcloud-fixture.ts";
 import { pluginTest } from "./plugin-fixture.ts";
 
-test("making an entry is non-billable and a lost create response does not cause another POST", async (t) => {
+test("making an entry starts provisioning and a lost create response does not cause another POST", async (t) => {
 	const app = await pluginTest(t);
 	const cloud = fakeCloud(t, ({ method, init }, reply) => {
 		if (method !== "POST") return reply();
@@ -23,12 +23,9 @@ test("making an entry is non-billable and a lost create response does not cause 
 	await app.asOwner(async (ctx) => {
 		const settings = await app.settings(ctx);
 		await settings.saveToken({ token: TOKEN }, ctx);
-		const initialCalls = cloud.requests.length;
-		const { vm } = await app.makeVm(ctx);
-		assert.equal(cloud.requests.length, initialCalls);
-		assert.equal(vm.vm.value.phase, "new");
-		await vm.provision(ctx);
-		assert.equal(vm.vm.value.phase, "error");
+		const { thing, vm } = await app.makeVm(ctx);
+		await until(vm.vm, (row) => row.phase === "error", ctx);
+		assert.equal(await app.nameOf(thing), "Build VM", "an uncertain create leaves a saved entry to retry");
 		await vm.provision(ctx);
 		assert.equal(vm.vm.value.phase, "error");
 		assert.equal(vm.vm.value.serverId, 42, "remember the ID even before the server gets its IP");
@@ -68,8 +65,7 @@ test("token rotation rejects a different project, cancels stale catalog reads, a
 		const query = await ctx.get(CatalogQuery, {});
 		assert.deepEqual(await query.load(ctx), catalog);
 		const { vm } = await app.makeVm(ctx);
-		await vm.provision(ctx);
-		assert.equal(vm.vm.value.phase, "verify");
+		await until(vm.vm, (row) => row.phase === "verify", ctx);
 		await assert.rejects(settings.saveToken({ token: OTHER }, ctx), /replacement token cannot see/);
 
 		const started = Promise.withResolvers<AbortSignal>();
@@ -117,7 +113,7 @@ test("Destroy retains the entry until Hetzner confirms deletion without blocking
 	await app.asOwner(async (ctx) => {
 		await (await app.settings(ctx)).saveToken({ token: TOKEN }, ctx);
 		const { thing, vm } = await app.makeVm(ctx);
-		await vm.provision(ctx);
+		await until(vm.vm, (row) => row.phase === "verify", ctx);
 		await assert.rejects(vm.destroy(ctx), /HTTP 503/);
 		await until(vm.vm, (row) => row.phase === "destroying" && row.detail.includes("HTTP 503"), ctx);
 		assert.equal(await app.nameOf(thing), "Build VM");
@@ -144,7 +140,7 @@ test("Destroy removes an entry whose server is already gone without sending DELE
 	await app.asOwner(async (ctx) => {
 		await (await app.settings(ctx)).saveToken({ token: TOKEN }, ctx);
 		const { thing, vm } = await app.makeVm(ctx);
-		await vm.provision(ctx);
+		await until(vm.vm, (row) => row.phase === "verify", ctx);
 		assert.ok(cloud.servers.delete(42));
 		await vm.destroy(ctx);
 		assert.equal(await app.nameOf(thing), null);
@@ -172,7 +168,7 @@ test("generic removal tries cloud cleanup once and releases the token rotation g
 		const settings = await app.settings(ctx);
 		await settings.saveToken({ token: TOKEN }, ctx);
 		const { thing, vm } = await app.makeVm(ctx);
-		await vm.provision(ctx);
+		await until(vm.vm, (row) => row.phase === "verify", ctx);
 		const move = withTicks(await ctx.get(Workspace, { workspace: app.global }), "move");
 		assert.ok(move);
 		await move.removeThing({ thing }, ctx);

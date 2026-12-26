@@ -17,8 +17,8 @@ In the Hetzner Cloud Console, create an API token with **Read & Write** permissi
 
 ## Use a VM
 
-1. As the Pi owner, open your workspace's **Settings → New → Hetzner Cloud VM**. Choose an architecture, location, and Debian 13 plan. Prices include tax and the required public IPv4 address, but not traffic overages. Creating the Pi entry does not start billing.
-2. Open the VM's Settings, review the quote, and click **Provision VM**. Pi Roam verifies the SSH host key automatically. If that fails, copy the `SHA256:…` ED25519 fingerprint from the Hetzner console and use **Verify and connect** in VM Settings. Do not use a fingerprint from an SSH prompt.
+1. As the Pi owner, open your workspace's **Settings → New → Hetzner Cloud VM**. Choose an architecture, location, and Debian 13 plan. Prices include tax and the required public IPv4 address, but not traffic overages.
+2. Review the quote and click **Make** to create the Pi entry and start provisioning a billable server. Pi Roam verifies the SSH host key automatically. If that fails, copy the `SHA256:…` ED25519 fingerprint from the Hetzner console and use **Verify and connect** in VM Settings. Do not use a fingerprint from an SSH prompt.
 3. Once the VM is **Ready**, select it and `/home/piworker` when starting or moving a session. Clone your repository on the VM if needed.
 4. When finished, use **Destroy VM**. This permanently deletes the server and its disk. Pi Roam keeps the entry until Hetzner confirms deletion, so you can retry if needed.
 
