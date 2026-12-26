@@ -1,32 +1,20 @@
-import { CatalogQuery } from "./catalog-contract.ts";
 import {
 	type Caller,
-	contribute,
 	type Ctx,
+	contribute,
 	defineFacet,
 	forbidden,
 	type PiRoamPrincipal,
 } from "@earendil-works/pi-roam/v1";
-import {
-	admitOwner,
-	callerKey,
-	OwnerAccess,
-	Things,
-	thingServer,
-} from "@earendil-works/pi-roam/v1/server";
-import {
-	MachineHosts,
-	machineStatus,
-} from "@earendil-works/pi-roam/v1/server/environments";
+import { admitOwner, callerKey, OwnerAccess, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { MachineHosts, machineStatus } from "@earendil-works/pi-roam/v1/server/environments";
+import { CatalogQuery } from "./catalog-contract.ts";
 import { connector } from "./connector.ts";
 import { Connection, Vm } from "./contract.ts";
 import { hcloud } from "./plugin.ts";
 import { Runtime, serveRuntime } from "./runtime.ts";
 
-async function requireOwner(
-	caller: Caller,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<void> {
+async function requireOwner(caller: Caller, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	if (
 		caller.kind !== "person" ||
 		!(
@@ -35,9 +23,7 @@ async function requireOwner(
 			})
 		).owner.value
 	) {
-		throw forbidden(
-			"Only the Pi owner can manage the Hetzner connection or provision its VMs.",
-		);
+		throw forbidden("Only the Pi owner can manage the Hetzner connection or provision its VMs.");
 	}
 }
 
@@ -55,8 +41,7 @@ export default defineFacet((host) => {
 		implement: ({ thing, caller, self }) => {
 			const runtime = self.get(Runtime, {});
 			return {
-				configured: () =>
-					self.derive([runtime.configured], ([configured]) => configured),
+				configured: () => self.derive([runtime.configured], ([configured]) => configured),
 				saveToken: async ({ token }, ctx) => {
 					await requireOwner(caller, ctx);
 					await runtime.saveToken({ thing, token }, ctx);
@@ -68,13 +53,9 @@ export default defineFacet((host) => {
 	thingServer(host, Vm, {
 		policy: { restrict: {} },
 		making: async ({ thing, input, by }, ctx) => {
-			if (by.kind !== "person")
-				throw forbidden("Only the Pi owner can create Hetzner VMs.");
+			if (by.kind !== "person") throw forbidden("Only the Pi owner can create Hetzner VMs.");
 			await requireOwner({ kind: "person", person: by.person }, ctx);
-			await (await ctx.get(Runtime, {})).setup(
-				{ machine: thing, plan: input },
-				ctx,
-			);
+			await (await ctx.get(Runtime, {})).setup({ machine: thing, plan: input }, ctx);
 		},
 		deleted: async (thing, ctx) => {
 			await (await ctx.get(Runtime, {})).forget({ machine: thing }, ctx);
@@ -111,7 +92,5 @@ export default defineFacet((host) => {
 			};
 		},
 	});
-	contribute(host, hcloud.id("connector"), (self) =>
-		self.contribute(MachineHosts, connector(self.get(Runtime, {}))),
-	);
+	contribute(host, hcloud.id("connector"), (self) => self.contribute(MachineHosts, connector(self.get(Runtime, {}))));
 });

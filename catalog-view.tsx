@@ -1,14 +1,6 @@
 import { Button, Dropdown, Stack, Text } from "@earendil-works/elanor-react";
 import { withAbortSignal } from "@earendil-works/pi-roam/v1";
-import {
-	ErrorLine,
-	RowList,
-	RowNote,
-	useAction,
-	useHeld,
-	useMessages,
-	ValueRow,
-} from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, RowList, RowNote, useAction, useHeld, useMessages, ValueRow } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Catalog, CatalogQuery, type Offer } from "./catalog-contract.ts";
 import { messages } from "./contract.ts";
@@ -27,35 +19,27 @@ export function useCatalog(enabled: boolean) {
 	useEffect(() => {
 		if (!load) return;
 		const abort = new AbortController();
-		void overlap((ctx) => load(withAbortSignal(abort.signal, ctx))).then(
-			(result) => {
-				if (!abort.signal.aborted)
-					setAnswer({
-						load,
-						request,
-						catalog: result.kind === "done" ? result.value : undefined,
-					});
-			},
-		);
+		void overlap((ctx) => load(withAbortSignal(abort.signal, ctx))).then((result) => {
+			if (!abort.signal.aborted)
+				setAnswer({
+					load,
+					request,
+					catalog: result.kind === "done" ? result.value : undefined,
+				});
+		});
 		return () => abort.abort();
 	}, [load, overlap, request]);
 	const settled = answer?.load === load && answer?.request === request;
 	return {
 		catalog: enabled && settled ? answer?.catalog : undefined,
-		loading:
-			enabled &&
-			(hold.kind === "loading" || (hold.kind === "ready" && !settled)),
+		loading: enabled && (hold.kind === "loading" || (hold.kind === "ready" && !settled)),
 		error: hold.kind === "failed" ? hold.error : settled ? error : undefined,
 		retry: () => setRequest((previous) => previous + 1),
 		retryable: hold.kind === "ready",
 	};
 }
 
-export function CatalogStatus({
-	query,
-}: {
-	query: ReturnType<typeof useCatalog>;
-}) {
+export function CatalogStatus({ query }: { query: ReturnType<typeof useCatalog> }) {
 	const { t } = useMessages(messages);
 	if (query.loading) return <Text role="status">{t("catalogLoading")}</Text>;
 	return (
@@ -113,11 +97,7 @@ export function CatalogSelect({
 						<Dropdown.ScrollUpArrow />
 						<Dropdown.List>
 							{items.map((item) => (
-								<Dropdown.Item
-									key={item.value}
-									value={item.value}
-									disabled={item.disabled}
-								>
+								<Dropdown.Item key={item.value} value={item.value} disabled={item.disabled}>
 									<Stack align="start" gap="xxSmall">
 										<Dropdown.ItemText>{item.label}</Dropdown.ItemText>
 										{item.details}
@@ -142,21 +122,12 @@ export function quote(currency: string, amount: string) {
 	}).format(Number(amount));
 }
 
-export function OfferDetails({
-	offer,
-	currency,
-}: {
-	offer: Offer;
-	currency: string;
-}) {
+export function OfferDetails({ offer, currency }: { offer: Offer; currency: string }) {
 	const { t } = useMessages(messages);
 	return (
 		<Stack gap="small" align="stretch">
 			<RowList>
-				<ValueRow
-					label={t("resources")}
-					value={t("hardware", offer.cores, offer.memory, offer.disk)}
-				/>
+				<ValueRow label={t("resources")} value={t("hardware", offer.cores, offer.memory, offer.disk)} />
 				<ValueRow
 					label={t("architecture")}
 					value={
@@ -177,22 +148,10 @@ export function OfferDetails({
 								: offer.cpuType
 					}
 				/>
-				<ValueRow
-					label={t("hourly")}
-					value={quote(currency, offer.total.hourly)}
-				/>
-				<ValueRow
-					label={t("monthly")}
-					value={quote(currency, offer.total.monthly)}
-				/>
+				<ValueRow label={t("hourly")} value={quote(currency, offer.total.hourly)} />
+				<ValueRow label={t("monthly")} value={quote(currency, offer.total.monthly)} />
 			</RowList>
-			<RowNote>
-				{t(
-					"quoteNote",
-					quote(currency, offer.ipv4.hourly),
-					quote(currency, offer.ipv4.monthly),
-				)}
-			</RowNote>
+			<RowNote>{t("quoteNote", quote(currency, offer.ipv4.hourly), quote(currency, offer.ipv4.monthly))}</RowNote>
 		</Stack>
 	);
 }

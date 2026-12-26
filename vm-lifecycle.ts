@@ -24,27 +24,19 @@ export async function ensureServer(
 	track: Track,
 ): Promise<Server> {
 	const { serverId, cloudName } = record.vm;
-	const existing = serverId
-		? await api.get(serverId)
-		: await api.find(cloudName, record.owner);
+	const existing = serverId ? await api.get(serverId) : await api.find(cloudName, record.owner);
 	if (existing) {
-		if (existing.labels[LABEL] !== record.owner)
-			throw new Error("Hetzner server does not belong to this VM entry.");
+		if (existing.labels[LABEL] !== record.owner) throw new Error("Hetzner server does not belong to this VM entry.");
 		await track({ kind: "server-identified", id: existing.id });
 		return existing;
 	}
 	// A known ID can be resumed or cleaned up, but must never be replaced implicitly.
-	if (serverId)
-		throw new Error(
-			"Hetzner no longer lists the server for this entry. Use Destroy VM to remove it.",
-		);
+	if (serverId) throw new Error("Hetzner no longer lists the server for this entry. Use Destroy VM to remove it.");
 	const catalog = await api.catalog();
 	if (
 		!catalog.offers.some(
 			(offer) =>
-				offer.location === record.plan.location &&
-				offer.serverType === record.plan.serverType &&
-				offer.available,
+				offer.location === record.plan.location && offer.serverType === record.plan.serverType && offer.available,
 		)
 	) {
 		throw new Error(
@@ -57,11 +49,7 @@ export async function ensureServer(
 		created = await create();
 	} catch (error) {
 		// A current request can fail definitively without resolving a previous ambiguous attempt.
-		if (
-			!record.createAttempted &&
-			error instanceof CloudError &&
-			[400, 401, 403, 422].includes(error.status)
-		) {
+		if (!record.createAttempted && error instanceof CloudError && [400, 401, 403, 422].includes(error.status)) {
 			await track({ kind: "create-rejected" });
 		}
 		throw error;
@@ -81,14 +69,10 @@ export async function removeServer(
 	track: Track,
 ): Promise<void> {
 	const { serverId, cloudName } = record.vm;
-	const server = serverId
-		? await api.get(serverId)
-		: await api.find(cloudName, record.owner);
+	const server = serverId ? await api.get(serverId) : await api.find(cloudName, record.owner);
 	if (server) {
 		if (server.labels[LABEL] !== record.owner)
-			throw new Error(
-				"Refusing to delete a server without this machine's ownership label.",
-			);
+			throw new Error("Refusing to delete a server without this machine's ownership label.");
 		if (!serverId) await track({ kind: "server-identified", id: server.id });
 		await api.delete(server, record.owner);
 		await api.waitGone(server.id);

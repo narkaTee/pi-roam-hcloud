@@ -1,9 +1,4 @@
-import {
-	contribute,
-	type Context,
-	defineFacet,
-	type WorkspaceId,
-} from "@earendil-works/pi-roam/v1";
+import { type Context, contribute, defineFacet, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	chord,
 	connectionFetch,
@@ -32,8 +27,7 @@ function connections() {
 	return {
 		async get(machine: VmId, workspace: WorkspaceId, context: Context) {
 			const target = await chord(
-				async (ctx) =>
-					(await ctx.get(Targets, { machine, workspace })).target(ctx),
+				async (ctx) => (await ctx.get(Targets, { machine, workspace })).target(ctx),
 				context,
 			);
 			if (closed) throw new Error("Hetzner worker connections were closed.");
@@ -46,10 +40,7 @@ function connections() {
 				...target,
 				binary: (remote) => {
 					const binary = piEnvDaemons().for(remote);
-					if (!binary)
-						throw new Error(
-							`No pi-env daemon for ${remote.platform}-${remote.arch}.`,
-						);
+					if (!binary) throw new Error(`No pi-env daemon for ${remote.platform}-${remote.arch}.`);
 					return binary;
 				},
 			});
@@ -80,28 +71,20 @@ export default defineFacet((host, self) => {
 				kind: Vm.name,
 				env: async (machine, workspace, location, ctx) =>
 					new RemoteExecutionEnv({
-						connection: (
-							await service.value.get(machine as VmId, workspace, ctx)
-						).connection,
+						connection: (await service.value.get(machine as VmId, workspace, ctx)).connection,
 						id: `narkatee.hcloud:${machine}`,
 						cwd: location.folder,
 					}),
 				process: async (machine, workspace, location, options, ctx) =>
-					openProcess(
-						(await service.value.get(machine as VmId, workspace, ctx))
-							.connection,
-						{ ...options, cwd: location.folder },
-					),
+					openProcess((await service.value.get(machine as VmId, workspace, ctx)).connection, {
+						...options,
+						cwd: location.folder,
+					}),
 				fetch: async (machine, workspace, input, init, ctx) =>
-					(await service.value.get(machine as VmId, workspace, ctx)).http.fetch(
-						input,
-						init,
-					),
+					(await service.value.get(machine as VmId, workspace, ctx)).http.fetch(input, init),
 				uploads: async (machine, workspace, ctx) =>
 					remoteUploadsDir(
-						await (
-							await service.value.get(machine as VmId, workspace, ctx)
-						).connection.info(ctx.abortSignal),
+						await (await service.value.get(machine as VmId, workspace, ctx)).connection.info(ctx.abortSignal),
 					),
 			},
 		]);

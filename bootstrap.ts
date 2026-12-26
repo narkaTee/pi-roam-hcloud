@@ -104,33 +104,18 @@ RestrictAddressFamilies=AF_INET AF_NETLINK
 RuntimeMaxSec=8min
 `;
 
-export function stopProof(
-	instance: number,
-	hostKey: string,
-	secret: Uint8Array,
-) {
-	if (
-		!Number.isSafeInteger(instance) ||
-		instance <= 0 ||
-		!HOST_KEY.test(hostKey)
-	) {
+export function stopProof(instance: number, hostKey: string, secret: Uint8Array) {
+	if (!Number.isSafeInteger(instance) || instance <= 0 || !HOST_KEY.test(hostKey)) {
 		throw new Error("Invalid SSH bootstrap identity.");
 	}
 	const nonce = randomBytes(32).toString("hex");
-	const proof = createHmac("sha256", secret)
-		.update([STOP_DOMAIN, nonce, instance, hostKey].join("\n"))
-		.digest("hex");
+	const proof = createHmac("sha256", secret).update([STOP_DOMAIN, nonce, instance, hostKey].join("\n")).digest("hex");
 	return { nonce, proof };
 }
 
 export class BootstrapTrustError extends Error {}
 
-export function parseProof(
-	response: string,
-	instance: number,
-	nonce: string,
-	secret: Uint8Array,
-): string {
+export function parseProof(response: string, instance: number, nonce: string, secret: Uint8Array): string {
 	const parts = response.split("\n");
 	const [key, proof] = parts;
 	if (
@@ -141,17 +126,11 @@ export function parseProof(
 		!proof ||
 		!/^[0-9a-f]{64}$/.test(proof)
 	) {
-		throw new BootstrapTrustError(
-			"The VM returned an invalid bootstrap response. No host key was trusted.",
-		);
+		throw new BootstrapTrustError("The VM returned an invalid bootstrap response. No host key was trusted.");
 	}
-	const expected = createHmac("sha256", secret)
-		.update([DOMAIN, nonce, instance, key].join("\n"))
-		.digest();
+	const expected = createHmac("sha256", secret).update([DOMAIN, nonce, instance, key].join("\n")).digest();
 	if (!timingSafeEqual(expected, Buffer.from(proof, "hex"))) {
-		throw new BootstrapTrustError(
-			"The VM did not prove its SSH host key. No key was trusted.",
-		);
+		throw new BootstrapTrustError("The VM did not prove its SSH host key. No key was trusted.");
 	}
 	return key;
 }
@@ -166,10 +145,7 @@ export async function pullHostKey(
 		throw new Error("Missing Hetzner VM address or ID.");
 	const nonce = randomBytes(32).toString("hex");
 	const response = await new Promise<string>((resolve, reject) => {
-		const abort = AbortSignal.any([
-			AbortSignal.timeout(2_500),
-			...(signal ? [signal] : []),
-		]);
+		const abort = AbortSignal.any([AbortSignal.timeout(2_500), ...(signal ? [signal] : [])]);
 		const socket = createConnection({
 			host,
 			port: BOOTSTRAP_PORT,
@@ -180,9 +156,7 @@ export async function pullHostKey(
 		socket.on("data", (chunk: Buffer) => {
 			if (bytes.length + chunk.length > 1024) {
 				socket.destroy(
-					new BootstrapTrustError(
-						"The VM returned an oversized bootstrap response. No host key was trusted.",
-					),
+					new BootstrapTrustError("The VM returned an oversized bootstrap response. No host key was trusted."),
 				);
 			} else {
 				bytes = Buffer.concat([bytes, chunk]);
@@ -190,9 +164,7 @@ export async function pullHostKey(
 		});
 		socket.once("end", () => resolve(bytes.toString("latin1")));
 		socket.once("error", reject);
-		socket.once("close", () =>
-			reject(new Error("The bootstrap connection closed.")),
-		);
+		socket.once("close", () => reject(new Error("The bootstrap connection closed.")));
 	});
 	return parseProof(response, instance, nonce, secret);
 }

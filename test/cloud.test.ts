@@ -1,17 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-	Cloud,
-	cloudInit,
-	FIREWALL_LABEL,
-	FIREWALL_VERSION,
-	LABEL,
-} from "../cloud.ts";
+import { Cloud, cloudInit, FIREWALL_LABEL, FIREWALL_VERSION, LABEL } from "../cloud.ts";
 
 import { catalog, catalogResponse, types } from "./catalog-fixture.ts";
 
-const KEY =
-	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBfaQ7eW3ANzfjlqv2IKUKLDI4xJ5V1MTpa68aF5AAPY";
+const KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBfaQ7eW3ANzfjlqv2IKUKLDI4xJ5V1MTpa68aF5AAPY";
 
 test("cloud-init locks down SSH and requires sshguard to start before reporting readiness", () => {
 	const init = cloudInit(KEY);
@@ -19,10 +12,7 @@ test("cloud-init locks down SSH and requires sshguard to start before reporting 
 	assert.match(init, /PasswordAuthentication no/);
 	assert.match(init, /KbdInteractiveAuthentication no/);
 	assert.match(init, /AuthenticationMethods publickey/);
-	assert.match(
-		init,
-		/systemctl is-active --quiet sshguard; touch \/var\/lib\/pi-roam-ready/,
-	);
+	assert.match(init, /systemctl is-active --quiet sshguard; touch \/var\/lib\/pi-roam-ready/);
 	assert.match(init, /\/etc\/ssh\/ssh_host_ed25519_key.pub/);
 	assert.ok(init.includes(KEY));
 	assert.throws(() => cloudInit(`${KEY}\nmalformed`), /Invalid generated/);
@@ -48,17 +38,7 @@ test("create marks the Debian 13 VM as having the guest firewall", async () => {
 		assert.ok(!body.user_data.includes("fake-token"));
 		return Response.json({ server: { id: 13 } });
 	});
-	assert.equal(
-		(
-			await api.create(
-				"pi-x",
-				"ownership",
-				{ location: "fsn1", serverType: "cx23" },
-				KEY,
-			)
-		).id,
-		13,
-	);
+	assert.equal((await api.create("pi-x", "ownership", { location: "fsn1", serverType: "cx23" }, KEY)).id, 13);
 });
 
 test("lookup and delete refuse a server without the VM's ownership label", async () => {
@@ -103,8 +83,7 @@ test("catalog paginates and joins project prices, available plans, IPv4 and Debi
 				],
 			});
 		}
-		if (url.pathname === "/v1/images")
-			assert.equal(url.searchParams.get("name"), "debian-13");
+		if (url.pathname === "/v1/images") assert.equal(url.searchParams.get("name"), "debian-13");
 		const response = catalogResponse(url);
 		assert.ok(response, `unexpected ${url.pathname}`);
 		return response;
@@ -117,9 +96,9 @@ test("catalog paginates and joins project prices, available plans, IPv4 and Debi
 		monthly: "4.59",
 	});
 	assert.deepEqual(
-		result.offers.filter((offer) => offer.serverType === "cax11").map(
-			({ architecture, available, location }) => ({ architecture, available, location }),
-		),
+		result.offers
+			.filter((offer) => offer.serverType === "cax11")
+			.map(({ architecture, available, location }) => ({ architecture, available, location })),
 		[
 			{ architecture: "arm", available: true, location: "fsn1" },
 			{ architecture: "arm", available: false, location: "hel1" },
@@ -130,10 +109,7 @@ test("catalog paginates and joins project prices, available plans, IPv4 and Debi
 test("only a Hetzner 404 confirms that a known server is gone", async () => {
 	const malformed = new Cloud("fake-token", async () => Response.json({}));
 	await assert.rejects(malformed.waitGone(42), /Deletion is not confirmed/);
-	const missing = new Cloud(
-		"fake-token",
-		async () => new Response(null, { status: 404 }),
-	);
+	const missing = new Cloud("fake-token", async () => new Response(null, { status: 404 }));
 	await missing.waitGone(42);
 });
 
@@ -143,8 +119,7 @@ test("catalog cancels remaining endpoint requests if one fails", async () => {
 		const signal = init?.signal;
 		assert.ok(signal);
 		signals.push(signal);
-		if (String(url).endsWith("/pricing"))
-			return new Response(null, { status: 503 });
+		if (String(url).endsWith("/pricing")) return new Response(null, { status: 503 });
 		return new Promise((_resolve, reject) => {
 			signal.addEventListener("abort", () => reject(signal.reason), {
 				once: true,

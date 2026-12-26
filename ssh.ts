@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { sshArguments } from "@earendil-works/pi-roam/v1/server";
-import type { Target } from "./targets-contract.ts";
-import { USER } from "./cloud.ts";
 import { BOOTSTRAP_PORT, stopProof } from "./bootstrap.ts";
+import { USER } from "./cloud.ts";
+import type { Target } from "./targets-contract.ts";
 
 const run = promisify(execFile);
 
@@ -22,54 +22,35 @@ export async function generateKey(): Promise<{
 		await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path], {
 			timeout: 10_000,
 		});
-		const publicKey = (await readFile(`${path}.pub`, "utf8"))
-			.trim()
-			.split(/\s+/)
-			.slice(0, 2)
-			.join(" ");
+		const publicKey = (await readFile(`${path}.pub`, "utf8")).trim().split(/\s+/).slice(0, 2).join(" ");
 		return { privateKey: await readFile(path), publicKey };
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
 }
 
-export async function scanVerifiedKey(
-	ip: string,
-	fingerprint: string,
-): Promise<string> {
+export async function scanVerifiedKey(ip: string, fingerprint: string): Promise<string> {
 	let stdout: string;
 	try {
 		({ stdout } = await run("ssh-keyscan", ["-T", "5", "-t", "ed25519", ip], {
 			timeout: 8_000,
 		}));
 	} catch {
-		throw new Error(
-			"SSH is not answering yet. Wait for the Hetzner console to show the Pi Roam fingerprint.",
-		);
+		throw new Error("SSH is not answering yet. Wait for the Hetzner console to show the Pi Roam fingerprint.");
 	}
 	for (const line of stdout.split("\n")) {
 		const [, type, blob] = line.trim().split(/\s+/);
-		if (type !== "ssh-ed25519" || !blob || !/^[A-Za-z0-9+/=]+$/.test(blob))
-			continue;
+		if (type !== "ssh-ed25519" || !blob || !/^[A-Za-z0-9+/=]+$/.test(blob)) continue;
 		const actual = `SHA256:${createHash("sha256").update(Buffer.from(blob, "base64")).digest("base64").replace(/=+$/, "")}`;
-		if (
-			actual.length === fingerprint.length &&
-			timingSafeEqual(Buffer.from(actual), Buffer.from(fingerprint))
-		)
+		if (actual.length === fingerprint.length && timingSafeEqual(Buffer.from(actual), Buffer.from(fingerprint)))
 			return `${type} ${blob}`;
 	}
-	throw new Error(
-		"The SSH host fingerprint did not match the console fingerprint. No key was trusted.",
-	);
+	throw new Error("The SSH host fingerprint did not match the console fingerprint. No key was trusted.");
 }
 
 export async function checkBootstrap(target: Target): Promise<void> {
 	try {
-		await run(
-			"ssh",
-			[...sshArguments(target), "test -f /var/lib/pi-roam-ready"],
-			{ timeout: 10_000 },
-		);
+		await run("ssh", [...sshArguments(target), "test -f /var/lib/pi-roam-ready"], { timeout: 10_000 });
 	} catch {
 		throw new Error(
 			"Key-only SSH or cloud-init is not ready yet. Check cloud-init and sshguard in the Hetzner console.",
@@ -135,8 +116,7 @@ export async function openAgent(
 	try {
 		const end = Date.now() + 5_000;
 		while (!(await lstat(socket).catch(() => undefined))?.isSocket()) {
-			if (exited || Date.now() >= end)
-				throw new Error("Could not start ssh-agent on this Pi.");
+			if (exited || Date.now() >= end) throw new Error("Could not start ssh-agent on this Pi.");
 			await sleep(25);
 		}
 		await writeFile(identityFile, `${publicKey}\n`, { mode: 0o600 });
@@ -151,9 +131,7 @@ export async function openAgent(
 			});
 			add.once("error", reject);
 			add.once("close", (code) =>
-				code === 0
-					? resolve()
-					: reject(new Error("Could not load the SSH key into ssh-agent.")),
+				code === 0 ? resolve() : reject(new Error("Could not load the SSH key into ssh-agent.")),
 			);
 			add.stdin.on("error", reject);
 			add.stdin.end(privateKey);

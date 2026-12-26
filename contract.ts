@@ -3,11 +3,11 @@ import {
 	bool,
 	type IdOf,
 	int,
-	opt,
 	method,
 	nul,
 	obj,
 	oneOf,
+	opt,
 	type Static,
 	str,
 } from "@earendil-works/pi-roam/v1";
@@ -27,31 +27,25 @@ export const messages = hcloud.messages({
 		serverType: "Server type",
 		image: "Image",
 		debian: "Debian 13",
-		makeHint:
-			"Creating this entry does not start billing. Provision the server from its settings afterward.",
+		makeHint: "Creating this entry does not start billing. Provision the server from its settings afterward.",
 		makeMissing: "Select an available Hetzner server type and location.",
-		ownerCatalog:
-			"Only the Pi owner can select plans from the Hetzner project.",
+		ownerCatalog: "Only the Pi owner can select plans from the Hetzner project.",
 		catalogLoading: "Loading current Hetzner plans and prices…",
 		catalogFailed:
 			"Could not load Hetzner’s catalog. Check your API token in Global Settings → Hetzner Cloud connection.",
 		retryCatalog: "Retry catalog",
 		pickLocation: "Select a location",
 		pickServerType: "Select a server type",
-		noOffers:
-			"No priced Debian 13 server types are currently available in this location.",
+		noOffers: "No priced Debian 13 server types are currently available in this location.",
 		noArchitectureOffers: (architecture: string) =>
 			`No priced Debian 13 plans for ${architecture} are currently available in your project.`,
 		noArchitectureOffersHere: (architecture: string) =>
 			`No priced Debian 13 plans for ${architecture} are currently available here. Try another location.`,
-		quoteUnavailable:
-			"This saved plan is no longer listed with a price in this location.",
+		quoteUnavailable: "This saved plan is no longer listed with a price in this location.",
 		unavailable: "Currently unavailable",
-		locationOption: (city: string, country: string, code: string) =>
-			`${city}, ${country} (${code})`,
+		locationOption: (city: string, country: string, code: string) => `${city}, ${country} (${code})`,
 		resources: "Resources",
-		hardware: (cpu: number, memory: number, disk: number) =>
-			`${cpu} vCPU · ${memory} GB RAM · ${disk} GB disk`,
+		hardware: (cpu: number, memory: number, disk: number) => `${cpu} vCPU · ${memory} GB RAM · ${disk} GB disk`,
 		architecture: "Architecture",
 		allArchitectures: "All architectures",
 		armArchitecture: "Arm64 (AArch64)",
@@ -84,16 +78,14 @@ export const messages = hcloud.messages({
 		retryVerify: "Retry automatic verification",
 		manual: "Verify manually",
 		fingerprint: "Console fingerprint",
-		fingerprintHint:
-			"In the Hetzner Cloud console, copy the ED25519 fingerprint printed next to “Pi Roam”.",
+		fingerprintHint: "In the Hetzner Cloud console, copy the ED25519 fingerprint printed next to “Pi Roam”.",
 		workFolder: "Working folder",
 		workFolderHint: "Select this machine and folder when starting a session.",
 		destroy: "Destroy VM",
 		retryDestroy: "Retry deletion",
 		removeEntry: "Remove VM entry",
 		removeEntryTitle: "Remove this VM entry?",
-		removeEntryText:
-			"The Hetzner VM is already deleted. This removes its entry from Pi Roam.",
+		removeEntryText: "The Hetzner VM is already deleted. This removes its entry from Pi Roam.",
 		destroyTitle: "Destroy this VM?",
 		destroyText: (name: string) =>
 			`${name} and its disk will be permanently deleted in Hetzner Cloud. Files on the disk cannot be recovered. Once Hetzner confirms deletion, Pi Roam will remove this entry.`,
@@ -114,15 +106,7 @@ export const Fingerprint = str({ pattern: "^SHA256:[A-Za-z0-9+/]{43}$" });
 export const Plan = obj({ location: Slug, serverType: Slug });
 export type Plan = Static<typeof Plan>;
 export const VmView = obj({
-	phase: oneOf(
-		"new",
-		"provisioning",
-		"verify",
-		"ready",
-		"destroying",
-		"destroyed",
-		"error",
-	),
+	phase: oneOf("new", "provisioning", "verify", "ready", "destroying", "destroyed", "error"),
 	serverId: int(),
 	auto: opt(bool()),
 	hardened: opt(bool()),
@@ -134,9 +118,7 @@ export type VmView = Static<typeof VmView>;
 
 /** Provision also resumes an identified VM whose connection details were not yet available. */
 export function canProvision(vm: VmView): boolean {
-	return (
-		vm.phase === "new" || vm.phase === "provisioning" || vm.phase === "error"
-	);
+	return vm.phase === "new" || vm.phase === "provisioning" || vm.phase === "error";
 }
 
 export const Vm = hcloud.thing("vm", {

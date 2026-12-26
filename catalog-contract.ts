@@ -1,14 +1,4 @@
-import {
-	arr,
-	bool,
-	int,
-	method,
-	num,
-	obj,
-	Server,
-	type Static,
-	str,
-} from "@earendil-works/pi-roam/v1";
+import { arr, bool, int, method, num, obj, Server, type Static, str } from "@earendil-works/pi-roam/v1";
 import { Slug } from "./contract.ts";
 import { hcloud } from "./plugin.ts";
 

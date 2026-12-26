@@ -1,11 +1,4 @@
-import {
-	method,
-	obj,
-	Server,
-	type Static,
-	str,
-	WorkspaceId,
-} from "@earendil-works/pi-roam/v1";
+import { method, obj, Server, type Static, str, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { VmId } from "./contract.ts";
 import { hcloud } from "./plugin.ts";
 

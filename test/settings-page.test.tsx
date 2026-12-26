@@ -1,29 +1,14 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { waitFor, within } from "@testing-library/dom";
-import {
-	allow,
-	constant,
-	BACKGROUND_CONTEXT as context,
-} from "@earendil-works/pi-roam/v1";
+import { allow, constant, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import {
-	type PageStandIns,
-	pageStandIns,
-	standIn,
-	standInValue,
-} from "@earendil-works/pi-roam/v1/testing/page";
+import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { type MakeState, useThing } from "@earendil-works/pi-roam/v1/web";
-import { Connection, type Plan, Vm, type VmView } from "../contract.ts";
+import { waitFor, within } from "@testing-library/dom";
 import { CatalogQuery } from "../catalog-contract.ts";
+import { Connection, type Plan, Vm, type VmView } from "../contract.ts";
+import web, { CONNECTION_READ, ConnectionSettings, VM_READ, VmMake, VmSettings } from "../web.tsx";
 import { catalog } from "./catalog-fixture.ts";
-import web, {
-	ConnectionSettings,
-	CONNECTION_READ,
-	VmMake,
-	VmSettings,
-	VM_READ,
-} from "../web.tsx";
 
 const workspace = ids.workspace("pi");
 const machine = ids.thing("vm", Vm);
@@ -51,13 +36,7 @@ async function opened({ failDelete = false } = {}) {
 	page = await pageStandIns(
 		{
 			as: { person: owner, name: "Owner", owner: true },
-			builtIns: [
-				"things",
-				"transcript",
-				"mentions",
-				"preferences",
-				"environments",
-			],
+			builtIns: ["things", "transcript", "mentions", "preferences", "environments"],
 			facets: [{ name: "pi-roam-hcloud", facet: web }],
 			tree: {
 				workspace,
@@ -86,9 +65,7 @@ async function opened({ failDelete = false } = {}) {
 						}),
 				},
 				standIn(Vm, ({ self }) => ({
-					status: standInValue<"unavailable" | "ready">("unavailable").watch(
-						self,
-					),
+					status: standInValue<"unavailable" | "ready">("unavailable").watch(self),
 					plan: () => standInValue(plan).watch(self),
 					vm: () => current.watch(self),
 					provision: async () => null,
@@ -131,14 +108,7 @@ async function opened({ failDelete = false } = {}) {
 function MachineView() {
 	const data = useThing(Vm, workspace, machine, VM_READ);
 	return data.kind === "ready" ? (
-		<VmSettings
-			held={data.held}
-			kept={null}
-			readOnly={false}
-			route={route}
-			thing={machine}
-			workspace={workspace}
-		/>
+		<VmSettings held={data.held} kept={null} readOnly={false} route={route} thing={machine} workspace={workspace} />
 	) : null;
 }
 function ConnectionView() {
@@ -172,18 +142,11 @@ test("location filters the plans and shows resources and total prices before cre
 	await on.screen.findByText("Monthly cap");
 	assert.ok(on.screen.getByText("€4.59"));
 	await on.user.click(location);
-	await on.user.click(
-		await on.screen.findByRole("option", { name: "Helsinki, FI (hel1)" }),
-	);
+	await on.user.click(await on.screen.findByRole("option", { name: "Helsinki, FI (hel1)" }));
 	await waitFor(() => assert.equal(state?.kind, "missing"));
 	await on.user.click(on.screen.getByRole("combobox", { name: "Server type" }));
 	assert.equal(on.screen.queryByRole("option", { name: /CX23/ }), null);
-	assert.equal(
-		(await on.screen.findByRole("option", { name: /CAX11/ })).getAttribute(
-			"aria-disabled",
-		),
-		"true",
-	);
+	assert.equal((await on.screen.findByRole("option", { name: /CAX11/ })).getAttribute("aria-disabled"), "true");
 	await on.user.click(on.screen.getByRole("option", { name: /CX33/ }));
 	await waitFor(() =>
 		assert.deepEqual(state, {
@@ -191,11 +154,7 @@ test("location filters the plans and shows resources and total prices before cre
 			input: { location: "hel1", serverType: "cx33" },
 		}),
 	);
-	assert.ok(
-		within(on.screen.getByRole("list")).getByText(
-			"4 vCPU · 8 GB RAM · 80 GB disk",
-		),
-	);
+	assert.ok(within(on.screen.getByRole("list")).getByText("4 vCPU · 8 GB RAM · 80 GB disk"));
 	assert.ok(on.screen.getByText("€0.013"));
 	assert.ok(on.screen.getByText("€7.35"));
 });
@@ -204,11 +163,20 @@ test("Arm64 filters out x86 plans, clears the previous selection, and submits th
 	const on = await opened();
 	let state: MakeState<Plan> | undefined;
 	on.render(
-		<VmMake workspace={workspace} blocked={false} onState={(next) => { state = next; }} />,
+		<VmMake
+			workspace={workspace}
+			blocked={false}
+			onState={(next) => {
+				state = next;
+			}}
+		/>,
 	);
-	await waitFor(() => assert.deepEqual(state, {
-		kind: "ready", input: { location: "fsn1", serverType: "cx23" },
-	}));
+	await waitFor(() =>
+		assert.deepEqual(state, {
+			kind: "ready",
+			input: { location: "fsn1", serverType: "cx23" },
+		}),
+	);
 	const architecture = await on.screen.findByRole("combobox", { name: "Architecture" });
 	await on.user.click(architecture);
 	await on.user.click(await on.screen.findByRole("option", { name: "Arm64 (AArch64)" }));
@@ -217,9 +185,12 @@ test("Arm64 filters out x86 plans, clears the previous selection, and submits th
 	await on.user.click(serverType);
 	assert.equal(on.screen.queryByRole("option", { name: /CX23/ }), null);
 	await on.user.click(await on.screen.findByRole("option", { name: /CAX11/ }));
-	await waitFor(() => assert.deepEqual(state, {
-		kind: "ready", input: { location: "fsn1", serverType: "cax11" },
-	}));
+	await waitFor(() =>
+		assert.deepEqual(state, {
+			kind: "ready",
+			input: { location: "fsn1", serverType: "cax11" },
+		}),
+	);
 	assert.ok(on.screen.getByText("€4.80"));
 	await on.user.click(on.screen.getByRole("combobox", { name: "Location" }));
 	await on.user.click(await on.screen.findByRole("option", { name: /Helsinki/ }));
@@ -232,56 +203,34 @@ test("manual SSH verification remains available inside the native disclosure", a
 	on.render(<MachineView />);
 	await on.screen.findByText("Verifying SSH");
 	assert.equal(on.screen.queryByLabelText("Console fingerprint"), null);
-	await on.user.click(
-		await on.screen.findByRole("button", { name: "Verify manually" }),
-	);
+	await on.user.click(await on.screen.findByRole("button", { name: "Verify manually" }));
 	const fingerprint = `SHA256:${"A".repeat(43)}`;
-	await on.user.type(
-		await on.screen.findByLabelText("Console fingerprint"),
-		fingerprint,
-	);
-	await on.user.click(
-		on.screen.getByRole("button", { name: "Verify and connect" }),
-	);
-	await waitFor(() =>
-		assert.deepEqual(
-			on.log.calls.find(({ method }) => method === "verify")?.args,
-			{ fingerprint },
-		),
-	);
+	await on.user.type(await on.screen.findByLabelText("Console fingerprint"), fingerprint);
+	await on.user.click(on.screen.getByRole("button", { name: "Verify and connect" }));
+	await waitFor(() => assert.deepEqual(on.log.calls.find(({ method }) => method === "verify")?.args, { fingerprint }));
 });
 
 test("destroy uses the native confirmation sheet and waits for confirmation", async () => {
 	const on = await opened();
 	on.render(<MachineView />);
-	await on.user.click(
-		await on.screen.findByRole("button", { name: "Destroy VM" }),
-	);
+	await on.user.click(await on.screen.findByRole("button", { name: "Destroy VM" }));
 	const dialog = await on.screen.findByRole("dialog", {
 		name: "Destroy this VM?",
 	});
 	assert.ok(!on.log.calls.some(({ method }) => method === "destroy"));
-	await on.user.click(
-		within(dialog).getByRole("button", { name: "Destroy VM" }),
-	);
-	await waitFor(() =>
-		assert.equal(on.screen.queryByText("Verifying SSH"), null),
-	);
+	await on.user.click(within(dialog).getByRole("button", { name: "Destroy VM" }));
+	await waitFor(() => assert.equal(on.screen.queryByText("Verifying SSH"), null));
 	assert.ok(on.log.calls.some(({ method }) => method === "destroy"));
 });
 
 test("a failed deletion stays visible and can be retried", async () => {
 	const on = await opened({ failDelete: true });
 	on.render(<MachineView />);
-	await on.user.click(
-		await on.screen.findByRole("button", { name: "Destroy VM" }),
-	);
+	await on.user.click(await on.screen.findByRole("button", { name: "Destroy VM" }));
 	const dialog = await on.screen.findByRole("dialog", {
 		name: "Destroy this VM?",
 	});
-	await on.user.click(
-		within(dialog).getByRole("button", { name: "Destroy VM" }),
-	);
+	await on.user.click(within(dialog).getByRole("button", { name: "Destroy VM" }));
 	await on.screen.findByText("Deletion not confirmed");
 	assert.ok(on.screen.getAllByText(/Hetzner API returned HTTP 503/).length > 0);
 	assert.ok(within(dialog).getByRole("button", { name: "Retry deletion" }));
@@ -296,12 +245,6 @@ test("token entry is masked, submitted through the native form, and never displa
 	await on.user.type(field, token);
 	await on.user.click(on.screen.getByRole("button", { name: "Save token" }));
 	await on.screen.findByText("Saved in Pi’s vault");
-	assert.deepEqual(
-		on.log.calls.find(({ method }) => method === "saveToken")?.args,
-		{ token },
-	);
-	assert.equal(
-		on.screen.getByLabelText<HTMLInputElement>("Replacement API token").value,
-		"",
-	);
+	assert.deepEqual(on.log.calls.find(({ method }) => method === "saveToken")?.args, { token });
+	assert.equal(on.screen.getByLabelText<HTMLInputElement>("Replacement API token").value, "");
 });

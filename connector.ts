@@ -7,10 +7,7 @@ import {
 	remoteUploadsDir,
 	sshConnection,
 } from "@earendil-works/pi-roam/v1/server";
-import {
-	keptTerminals,
-	type MachineConnector,
-} from "@earendil-works/pi-roam/v1/server/environments";
+import { keptTerminals, type MachineConnector } from "@earendil-works/pi-roam/v1/server/environments";
 import { Vm, type VmId } from "./contract.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Target } from "./targets-contract.ts";
@@ -20,10 +17,7 @@ function open(target: Target) {
 		...target,
 		binary: (remote) => {
 			const daemon = piEnvDaemons().for(remote);
-			if (!daemon)
-				throw new Error(
-					`No pi-env daemon for ${remote.platform}-${remote.arch}.`,
-				);
+			if (!daemon) throw new Error(`No pi-env daemon for ${remote.platform}-${remote.arch}.`);
 			return daemon;
 		},
 	}).connection;
@@ -33,19 +27,14 @@ export async function probe(target: Target, ctx: Context): Promise<void> {
 	const connection = open(target);
 	try {
 		await connection.info(
-			AbortSignal.any([
-				...(ctx.abortSignal ? [ctx.abortSignal] : []),
-				AbortSignal.timeout(30_000),
-			]),
+			AbortSignal.any([...(ctx.abortSignal ? [ctx.abortSignal] : []), AbortSignal.timeout(30_000)]),
 		);
 	} finally {
 		connection.close();
 	}
 }
 
-export function connector(
-	runtime: Reference<typeof Runtime>,
-): MachineConnector {
+export function connector(runtime: Reference<typeof Runtime>): MachineConnector {
 	return {
 		kind: Vm.name,
 		connect: async (machine, ctx) => {
@@ -53,10 +42,7 @@ export function connector(
 			const connection = open(target);
 			try {
 				const info = await connection.info(
-					AbortSignal.any([
-						...(ctx.abortSignal ? [ctx.abortSignal] : []),
-						AbortSignal.timeout(30_000),
-					]),
+					AbortSignal.any([...(ctx.abortSignal ? [ctx.abortSignal] : []), AbortSignal.timeout(30_000)]),
 				);
 				const env = new RemoteExecutionEnv({
 					connection,

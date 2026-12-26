@@ -1,51 +1,27 @@
-import {
-	Button,
-	Chip,
-	Collapsible,
-	Field,
-	Form,
-	InlineCode,
-	Input,
-	Stack,
-	Text,
-} from "@earendil-works/elanor-react";
+import { Button, Chip, Collapsible, Field, Form, InlineCode, Input, Stack, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	ConfirmSheet,
 	ErrorLine,
 	KeyIcon,
-	MemoryIcon,
 	type MakeProps,
+	MemoryIcon,
 	RowHeading,
 	RowList,
 	RowNote,
-	thingPage,
 	type ThingSettingsProps,
+	thingPage,
 	useAction,
-	useMakeState,
 	useLinks,
+	useMakeState,
 	useMe,
 	useMessages,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { MachineSettingsExtras } from "@earendil-works/pi-roam/v1/web/environments";
 import { useRef, useState } from "react";
-import {
-	canProvision,
-	Connection,
-	messages,
-	type Plan,
-	Vm,
-	type VmView,
-} from "./contract.ts";
-
-import {
-	CatalogSelect,
-	CatalogStatus,
-	OfferDetails,
-	quote,
-	useCatalog,
-} from "./catalog-view.tsx";
+import { CatalogSelect, CatalogStatus, OfferDetails, quote, useCatalog } from "./catalog-view.tsx";
+import { Connection, canProvision, messages, type Plan, Vm, type VmView } from "./contract.ts";
 
 export const VM_READ = ["plan", "vm"] as const;
 export const CONNECTION_READ = ["configured"] as const;
@@ -70,24 +46,13 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 	const [locationChoice, setLocation] = useState(prefill?.location ?? "fsn1");
 	const [typeChoice, setServerType] = useState(prefill?.serverType ?? "cx23");
 	const architectureLabel = (value: string) =>
-		value === "arm"
-			? t("armArchitecture")
-			: value === "x86"
-				? t("x86Architecture")
-				: value;
-	const location =
-		catalog?.locations.find((row) => row.name === locationChoice)?.name ?? null;
+		value === "arm" ? t("armArchitecture") : value === "x86" ? t("x86Architecture") : value;
+	const location = catalog?.locations.find((row) => row.name === locationChoice)?.name ?? null;
 	const matching =
-		catalog?.offers.filter(
-			(offer) => architecture === "all" || offer.architecture === architecture,
-		) ?? [];
-	const availableLocations = new Set(
-		matching.filter((offer) => offer.available).map((offer) => offer.location),
-	);
+		catalog?.offers.filter((offer) => architecture === "all" || offer.architecture === architecture) ?? [];
+	const availableLocations = new Set(matching.filter((offer) => offer.available).map((offer) => offer.location));
 	const offers = matching.filter((offer) => offer.location === location);
-	const picked = offers.find(
-		(offer) => offer.serverType === typeChoice && offer.available,
-	);
+	const picked = offers.find((offer) => offer.serverType === typeChoice && offer.available);
 	useMakeState(
 		onState,
 		() =>
@@ -164,9 +129,7 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 							details: (
 								<>
 									<Text>{architectureLabel(offer.architecture)}</Text>
-									<Text>
-										{t("hardware", offer.cores, offer.memory, offer.disk)}
-									</Text>
+									<Text>{t("hardware", offer.cores, offer.memory, offer.disk)}</Text>
 									<Text>
 										{t(
 											"ratePair",
@@ -182,16 +145,17 @@ export function VmMake({ onState, blocked, prefill }: MakeProps<Plan>) {
 					/>
 					{architecture !== "all" && !availableLocations.size ? (
 						<RowNote>{t("noArchitectureOffers", architectureLabel(architecture))}</RowNote>
-					) : location && !availableLocations.has(location) && (
-						<RowNote>
-							{architecture === "all"
-								? t("noOffers")
-								: t("noArchitectureOffersHere", architectureLabel(architecture))}
-						</RowNote>
+					) : (
+						location &&
+						!availableLocations.has(location) && (
+							<RowNote>
+								{architecture === "all"
+									? t("noOffers")
+									: t("noArchitectureOffersHere", architectureLabel(architecture))}
+							</RowNote>
+						)
 					)}
-					{picked && (
-						<OfferDetails offer={picked} currency={catalog.currency} />
-					)}
+					{picked && <OfferDetails offer={picked} currency={catalog.currency} />}
 				</>
 			)}
 		</Stack>
@@ -203,8 +167,7 @@ function PlanQuote({ plan }: { plan: Plan }) {
 	const query = useCatalog(true);
 	if (!query.catalog) return <CatalogStatus query={query} />;
 	const offer = query.catalog.offers.find(
-		(item) =>
-			item.location === plan.location && item.serverType === plan.serverType,
+		(item) => item.location === plan.location && item.serverType === plan.serverType,
 	);
 	return offer ? (
 		<>
@@ -216,12 +179,7 @@ function PlanQuote({ plan }: { plan: Plan }) {
 	);
 }
 
-export function VmSettings({
-	held,
-	readOnly,
-	thing,
-	workspace,
-}: ThingSettingsProps<typeof Vm, typeof VM_READ>) {
+export function VmSettings({ held, readOnly, thing, workspace }: ThingSettingsProps<typeof Vm, typeof VM_READ>) {
 	const { t } = useMessages(messages);
 	const me = useMe();
 	const links = useLinks();
@@ -231,27 +189,17 @@ export function VmSettings({
 	const [fingerprint, setFingerprint] = useState("");
 	const [confirmDestroy, setConfirmDestroy] = useState(false);
 	const busy = action.pending || confirmDestroy;
-	const showProvision =
-		manage && me?.kind === "person" && me.owner && canProvision(vm);
+	const showProvision = manage && me?.kind === "person" && me.owner && canProvision(vm);
 	const canDestroy = manage && vm.phase !== "new";
 	const deletionFailed = vm.phase === "destroying" && !!vm.detail;
 	const entryOnly = vm.phase === "destroyed";
-	const destroyLabel = t(
-		entryOnly ? "removeEntry" : deletionFailed ? "retryDestroy" : "destroy",
-	);
-	const semantic =
-		vm.phase === "ready"
-			? "positive"
-			: vm.phase === "error" || deletionFailed
-				? "negative"
-				: "neutral";
+	const destroyLabel = t(entryOnly ? "removeEntry" : deletionFailed ? "retryDestroy" : "destroy");
+	const semantic = vm.phase === "ready" ? "positive" : vm.phase === "error" || deletionFailed ? "negative" : "neutral";
 	const verify = manage && (
 		<Form
 			onFormSubmit={() => {
 				if (busy || !fingerprintPattern.test(fingerprint.trim())) return;
-				void action.run((ctx) =>
-					manage.verify({ fingerprint: fingerprint.trim() }, ctx),
-				);
+				void action.run((ctx) => manage.verify({ fingerprint: fingerprint.trim() }, ctx));
 			}}
 		>
 			<Stack align="stretch" gap="small">
@@ -290,25 +238,12 @@ export function VmSettings({
 							label={t("status")}
 							value={
 								<Chip.Root variant="soft" semantic={semantic} role="status">
-									<Chip.Label>
-										{t(
-											deletionFailed
-												? "stateDestroyFailed"
-												: PHASE_LABEL[vm.phase],
-										)}
-									</Chip.Label>
+									<Chip.Label>{t(deletionFailed ? "stateDestroyFailed" : PHASE_LABEL[vm.phase])}</Chip.Label>
 								</Chip.Root>
 							}
 						/>
-						{vm.ip && (
-							<ValueRow
-								label={t("ip")}
-								value={<InlineCode>{vm.ip}</InlineCode>}
-							/>
-						)}
-						{vm.serverId > 0 && (
-							<ValueRow label={t("serverId")} value={vm.serverId} />
-						)}
+						{vm.ip && <ValueRow label={t("ip")} value={<InlineCode>{vm.ip}</InlineCode>} />}
+						{vm.serverId > 0 && <ValueRow label={t("serverId")} value={vm.serverId} />}
 						{vm.phase === "ready" && (
 							<ValueRow
 								label={t("workFolder")}
@@ -332,9 +267,7 @@ export function VmSettings({
 									hierarchy="primary"
 									pending={action.pending}
 									disabled={confirmDestroy}
-									onClick={() =>
-										void action.run((ctx) => manage.provision(ctx))
-									}
+									onClick={() => void action.run((ctx) => manage.provision(ctx))}
 								>
 									{t(vm.serverId ? "resumeProvision" : "provision")}
 								</Button>
@@ -350,9 +283,7 @@ export function VmSettings({
 										hierarchy="secondary"
 										pending={action.pending}
 										disabled={confirmDestroy}
-										onClick={() =>
-											void action.run((ctx) => manage.autoVerify(ctx))
-										}
+										onClick={() => void action.run((ctx) => manage.autoVerify(ctx))}
 									>
 										{t("retryVerify")}
 									</Button>
@@ -360,10 +291,7 @@ export function VmSettings({
 								<Collapsible.Root>
 									<Stack align="stretch" gap="small">
 										<Stack align="start">
-											<Collapsible.Trigger
-												render={<Button hierarchy="tertiary" />}
-												disabled={busy}
-											>
+											<Collapsible.Trigger render={<Button hierarchy="tertiary" />} disabled={busy}>
 												{t("manual")}
 											</Collapsible.Trigger>
 										</Stack>
@@ -382,12 +310,7 @@ export function VmSettings({
 						<ValueRow label={t("image")} value={t("debian")} />
 						<ValueRow label={t("location")} value={plan.location} />
 						<ValueRow label={t("serverType")} value={plan.serverType} />
-						{vm.cloudName && (
-							<ValueRow
-								label={t("cloudName")}
-								value={<InlineCode>{vm.cloudName}</InlineCode>}
-							/>
-						)}
+						{vm.cloudName && <ValueRow label={t("cloudName")} value={<InlineCode>{vm.cloudName}</InlineCode>} />}
 					</RowList>
 				</Stack>
 				{canDestroy && (
@@ -406,42 +329,24 @@ export function VmSettings({
 			{manage && confirmDestroy && (
 				<ConfirmSheet
 					title={t(entryOnly ? "removeEntryTitle" : "destroyTitle")}
-					text={
-						entryOnly ? t("removeEntryText") : t("destroyText", vm.cloudName)
-					}
+					text={entryOnly ? t("removeEntryText") : t("destroyText", vm.cloudName)}
 					act={destroyLabel}
 					onClose={() => setConfirmDestroy(false)}
 					onConfirm={async (ctx) => {
 						await manage.destroy(ctx);
-						if (!ctx.abortSignal?.aborted)
-							links.replace(
-								{ kind: "workspace", workspace },
-								{ kind: "settings" },
-							);
+						if (!ctx.abortSignal?.aborted) links.replace({ kind: "workspace", workspace }, { kind: "settings" });
 					}}
 				/>
 			)}
-			{vm.phase === "ready" && (
-				<MachineSettingsExtras
-					machine={thing}
-					workspace={workspace}
-					readOnly={readOnly}
-				/>
-			)}
+			{vm.phase === "ready" && <MachineSettingsExtras machine={thing} workspace={workspace} readOnly={readOnly} />}
 		</>
 	);
 }
 
-export function ConnectionSettings({
-	held,
-	readOnly,
-}: ThingSettingsProps<typeof Connection, typeof CONNECTION_READ>) {
+export function ConnectionSettings({ held, readOnly }: ThingSettingsProps<typeof Connection, typeof CONNECTION_READ>) {
 	const { t } = useMessages(messages);
 	const me = useMe();
-	const access =
-		!readOnly && me?.kind === "person" && me.owner
-			? held.can.credential
-			: undefined;
+	const access = !readOnly && me?.kind === "person" && me.owner ? held.can.credential : undefined;
 	const action = useAction(held);
 	const field = useRef<HTMLInputElement>(null);
 	const [invalid, setInvalid] = useState(false);
@@ -449,10 +354,7 @@ export function ConnectionSettings({
 	return (
 		<Stack align="stretch" gap="medium" data-hcloud-connection>
 			<RowList>
-				<ValueRow
-					label={t("apiToken")}
-					value={t(configured ? "tokenSaved" : "tokenMissing")}
-				/>
+				<ValueRow label={t("apiToken")} value={t(configured ? "tokenSaved" : "tokenMissing")} />
 			</RowList>
 			{access && (
 				<Form
@@ -472,9 +374,7 @@ export function ConnectionSettings({
 				>
 					<Stack align="stretch" gap="small">
 						<Field.Root name="token" invalid={invalid}>
-							<Field.Label>
-								{t(configured ? "newToken" : "apiToken")}
-							</Field.Label>
+							<Field.Label>{t(configured ? "newToken" : "apiToken")}</Field.Label>
 							<Input
 								ref={field}
 								type="password"
@@ -489,11 +389,7 @@ export function ConnectionSettings({
 						</Field.Root>
 						<ErrorLine text={action.error} />
 						<Stack align="start">
-							<Button
-								type="submit"
-								hierarchy="primary"
-								pending={action.pending}
-							>
+							<Button type="submit" hierarchy="primary" pending={action.pending}>
 								{t(configured ? "replaceToken" : "saveToken")}
 							</Button>
 						</Stack>

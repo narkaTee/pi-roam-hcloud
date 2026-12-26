@@ -1,10 +1,4 @@
-import {
-	buildCatalog,
-	type CloudImage,
-	type CloudLocation,
-	type CloudPricing,
-	type CloudType,
-} from "../catalog.ts";
+import { buildCatalog, type CloudImage, type CloudLocation, type CloudPricing, type CloudType } from "../catalog.ts";
 
 export const locations: CloudLocation[] = [
 	{ name: "fsn1", city: "Falkenstein", country: "DE" },
@@ -64,13 +58,7 @@ export const images: CloudImage[] = [
 	{ name: "debian-13", architecture: "x86", status: "available" },
 	{ name: "debian-13", architecture: "arm", status: "available" },
 ];
-export const catalog = buildCatalog(
-	locations,
-	types,
-	pricing,
-	images,
-	"debian-13",
-);
+export const catalog = buildCatalog(locations, types, pricing, images, "debian-13");
 export function catalogResponse(url: URL): Response | undefined {
 	switch (url.pathname) {
 		case "/v1/locations":

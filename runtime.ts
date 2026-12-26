@@ -5,11 +5,12 @@ import {
 	arr,
 	BACKGROUND_CONTEXT,
 	bool,
-	constant,
-	deny,
 	type Context,
 	type Ctx,
+	constant,
+	deny,
 	type FacetHost,
+	keyed,
 	method,
 	obj,
 	type PiRoamPrincipal,
@@ -19,57 +20,19 @@ import {
 	ThingId,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import {
-	callerOfPrincipal,
-	givesTo,
-	OneThing,
-	ServerRuntime,
-} from "@earendil-works/pi-roam/v1/server";
-import {
-	machineAvailable,
-	machineGone,
-	reconnectMachine,
-} from "@earendil-works/pi-roam/v1/server/environments";
+import { callerOfPrincipal, givesTo, OneThing, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { machineAvailable, machineGone, reconnectMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { BootstrapTrustError, pullHostKey } from "./bootstrap.ts";
 import { Catalog } from "./catalog-contract.ts";
-import {
-	Cloud,
-	FIREWALL_LABEL,
-	FIREWALL_VERSION,
-	LABEL,
-	publicIp,
-} from "./cloud.ts";
-import {
-	ApiToken,
-	canProvision,
-	Connection,
-	Fingerprint,
-	messages,
-	Plan,
-	Vm,
-	VmId,
-	VmView,
-} from "./contract.ts";
-import { hcloud } from "./plugin.ts";
-import {
-	type Agent,
-	checkBootstrap,
-	generateKey,
-	openAgent,
-	scanVerifiedKey,
-	stopBootstrap,
-} from "./ssh.ts";
-import { Target, Targets } from "./targets-contract.ts";
+import { Cloud, FIREWALL_LABEL, FIREWALL_VERSION, publicIp } from "./cloud.ts";
 import { probe } from "./connector.ts";
-import { keyed } from "@earendil-works/pi-roam/v1";
+import { ApiToken, Connection, canProvision, Fingerprint, messages, Plan, Vm, VmId, VmView } from "./contract.ts";
+import { hcloud } from "./plugin.ts";
+import { type Agent, checkBootstrap, generateKey, openAgent, scanVerifiedKey, stopBootstrap } from "./ssh.ts";
+import { Target, Targets } from "./targets-contract.ts";
 
-import {
-	type CloudTransition,
-	ensureServer,
-	needsCloudCleanup,
-	removeServer,
-} from "./vm-lifecycle.ts";
+import { type CloudTransition, ensureServer, needsCloudCleanup, removeServer } from "./vm-lifecycle.ts";
 
 const Record = obj({
 	plan: Plan,
@@ -166,15 +129,11 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			async (value) => {
 				value.closed = true;
 				for (const controller of value.bootstraps.values()) controller.abort();
-				await Promise.allSettled(
-					[...value.agents.values()].map((agent) => agent.close()),
-				);
+				await Promise.allSettled([...value.agents.values()].map((agent) => agent.close()));
 			},
 		);
 		const serial = <T>(machine: VmId, job: () => Promise<T>): Promise<T> => {
-			const next = (locks.get(machine) ?? Promise.resolve())
-				.catch(() => {})
-				.then(job);
+			const next = (locks.get(machine) ?? Promise.resolve()).catch(() => {}).then(job);
 			locks.set(machine, next);
 			void next
 				.finally(() => {
@@ -189,49 +148,27 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			return record;
 		};
 
-		const withSharedCloud = <T>(
-			ctx: Context,
-			use: (api: Cloud) => Promise<T>,
-		) => {
+		const withSharedCloud = <T>(ctx: Context, use: (api: Cloud) => Promise<T>) => {
 			const thing = connection.thing.value;
 			const token = credentials.value.secret;
 			if (!thing || !token)
-				throw new Error(
-					"Save a Hetzner API token in Global Settings → Hetzner Cloud connection first.",
-				);
-			return withSecret(
-				secrets,
-				{ thing, token },
-				(bytes) => use(new Cloud(Buffer.from(bytes).toString())),
-				ctx,
-			);
+				throw new Error("Save a Hetzner API token in Global Settings → Hetzner Cloud connection first.");
+			return withSecret(secrets, { thing, token }, (bytes) => use(new Cloud(Buffer.from(bytes).toString())), ctx);
 		};
 		const readCatalog = async (ctx: Context) => {
 			const credential = catalogCredential.signal;
-			const signal = ctx.abortSignal
-				? AbortSignal.any([ctx.abortSignal, credential])
-				: credential;
+			const signal = ctx.abortSignal ? AbortSignal.any([ctx.abortSignal, credential]) : credential;
 			try {
-				const catalog = await withSharedCloud(
-					withAbortSignal(signal, ctx),
-					(api) => api.catalog(signal),
-				);
+				const catalog = await withSharedCloud(withAbortSignal(signal, ctx), (api) => api.catalog(signal));
 				signal.throwIfAborted();
 				return catalog;
 			} catch (error) {
 				if (credential.aborted && !ctx.abortSignal?.aborted)
-					throw new Error(
-						"The Hetzner API token changed while loading prices. Retry the catalog.",
-					);
+					throw new Error("The Hetzner API token changed while loading prices. Retry the catalog.");
 				throw error;
 			}
 		};
-		const cloud = <T>(
-			machine: VmId,
-			record: Record,
-			ctx: Context,
-			use: (api: Cloud) => Promise<T>,
-		) => {
+		const cloud = <T>(machine: VmId, record: Record, ctx: Context, use: (api: Cloud) => Promise<T>) => {
 			// Older VM entries retain their own vault credential so upgrading does not break their cleanup.
 			if (record.apiToken) {
 				return withSecret(
@@ -252,12 +189,9 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 		) =>
 			self.tx(async (tx) => {
 				const row = await tx.draft(records, machine);
-				const tracked =
-					transition.kind === "create-attempted" ||
-					transition.kind === "server-identified";
+				const tracked = transition.kind === "create-attempted" || transition.kind === "server-identified";
 				row.createAttempted = tracked;
-				if (transition.kind === "server-identified")
-					row.vm.serverId = transition.id;
+				if (transition.kind === "server-identified") row.vm.serverId = transition.id;
 				// Only for a Pi thing already removed. Consume its one cleanup attempt without
 				// implying that Hetzner confirmed deletion, and release the rotation guard.
 				if (transition.kind === "detach-on-retirement") row.vm.serverId = 0;
@@ -266,9 +200,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				}
 				if (!row.apiToken) {
 					const shared = await tx.draft(credentials);
-					shared.active = shared.active.filter(
-						(entry) => entry.machine !== machine,
-					);
+					shared.active = shared.active.filter((entry) => entry.machine !== machine);
 					if (tracked)
 						shared.active.push({
 							machine,
@@ -278,14 +210,8 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				}
 			}, ctx);
 
-		const change = (machine: VmId, ctx: Context, fn: (draft: Record) => void) =>
-			records.change(machine, fn, ctx);
-		const status = (
-			machine: VmId,
-			ctx: Context,
-			phase: Record["vm"]["phase"],
-			detail = "",
-		) =>
+		const change = (machine: VmId, ctx: Context, fn: (draft: Record) => void) => records.change(machine, fn, ctx);
+		const status = (machine: VmId, ctx: Context, phase: Record["vm"]["phase"], detail = "") =>
 			change(machine, ctx, (draft) => {
 				Object.assign(draft.vm, { phase, detail });
 			});
@@ -294,12 +220,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			pool.value.agents.delete(machine);
 			await agent?.close();
 		};
-		const prepared = async (
-			machine: VmId,
-			record: Record,
-			hostKey: string,
-			ctx: Context,
-		) => {
+		const prepared = async (machine: VmId, record: Record, hostKey: string, ctx: Context) => {
 			const value = pool.value;
 			const existing = value.agents.get(machine);
 			if (existing?.alive()) return existing.target;
@@ -317,12 +238,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			value.agents.set(machine, agent);
 			return agent.target;
 		};
-		const finishConnection = async (
-			machine: VmId,
-			record: Record,
-			hostKey: string,
-			ctx: Ctx<PiRoamPrincipal>,
-		) => {
+		const finishConnection = async (machine: VmId, record: Record, hostKey: string, ctx: Ctx<PiRoamPrincipal>) => {
 			await closeAgent(machine);
 			try {
 				const target = await prepared(machine, record, hostKey, ctx);
@@ -332,8 +248,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 					await withSecret(
 						secrets,
 						{ thing: machine, token: record.bootstrapToken },
-						(secret) =>
-							stopBootstrap(target, record.vm.serverId, hostKey, secret),
+						(secret) => stopBootstrap(target, record.vm.serverId, hostKey, secret),
 						ctx,
 					);
 				}
@@ -348,9 +263,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				throw error;
 			}
 			if (record.bootstrapToken)
-				await secrets
-					.remove({ thing: machine, token: record.bootstrapToken }, ctx)
-					.catch(() => {});
+				await secrets.remove({ thing: machine, token: record.bootstrapToken }, ctx).catch(() => {});
 		};
 		const autoConnect = (machine: VmId) => {
 			const value = pool.value;
@@ -363,20 +276,13 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				do {
 					const stop = await serial(machine, async () => {
 						const record = await read(machine, ctx);
-						if (record.vm.phase !== "verify" || !record.bootstrapToken)
-							return true;
+						if (record.vm.phase !== "verify" || !record.bootstrapToken) return true;
 						let hostKey: string;
 						try {
 							hostKey = await withSecret(
 								secrets,
 								{ thing: machine, token: record.bootstrapToken },
-								(key) =>
-									pullHostKey(
-										record.vm.ip,
-										record.vm.serverId,
-										key,
-										controller.signal,
-									),
+								(key) => pullHostKey(record.vm.ip, record.vm.serverId, key, controller.signal),
 								ctx,
 							);
 						} catch (error) {
@@ -385,8 +291,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 									machine,
 									ctx,
 									"verify",
-									error.message +
-										" Use the Hetzner console to verify manually.",
+									`${error.message} Use the Hetzner console to verify manually.`,
 								);
 								return true;
 							}
@@ -402,18 +307,13 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 							return false;
 						}
 						try {
-							await server.value.host.root(
-								(root) => finishConnection(machine, record, hostKey, root),
-								ctx,
-							);
+							await server.value.host.root((root) => finishConnection(machine, record, hostKey, root), ctx);
 						} catch (error) {
 							await status(
 								machine,
 								ctx,
 								"verify",
-								error instanceof Error
-									? error.message
-									: "SSH verification failed.",
+								error instanceof Error ? error.message : "SSH verification failed.",
 							);
 						}
 						return true;
@@ -424,16 +324,11 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			})()
 				.catch(() => {})
 				.finally(() => {
-					if (value.bootstraps.get(machine) === controller)
-						value.bootstraps.delete(machine);
+					if (value.bootstraps.get(machine) === controller) value.bootstraps.delete(machine);
 				});
 		};
 
-		const destroy = async (
-			machine: VmId,
-			record: Record,
-			ctx: Ctx<PiRoamPrincipal>,
-		) => {
+		const destroy = async (machine: VmId, record: Record, ctx: Ctx<PiRoamPrincipal>) => {
 			if (record.vm.phase === "destroyed") return;
 			await status(machine, ctx, "destroying");
 			try {
@@ -442,28 +337,18 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				await closeAgent(machine);
 				if (needsCloudCleanup(record)) {
 					await cloud(machine, record, ctx, (api) =>
-						removeServer(api, record, (transition) =>
-							recordCloud(machine, transition, ctx),
-						),
+						removeServer(api, record, (transition) => recordCloud(machine, transition, ctx)),
 					);
 				} else await recordCloud(machine, { kind: "confirmed-gone" }, ctx);
 			} catch (error) {
-				const detail =
-					error instanceof Error
-						? error.message
-						: "Hetzner did not confirm deletion.";
+				const detail = error instanceof Error ? error.message : "Hetzner did not confirm deletion.";
 				await status(machine, ctx, "destroying", detail);
 				throw error;
 			}
 		};
-		const retireCloud = async (
-			machine: VmId,
-			record: Record,
-			ctx: Ctx<PiRoamPrincipal>,
-		) => {
+		const retireCloud = async (machine: VmId, record: Record, ctx: Ctx<PiRoamPrincipal>) => {
 			if (record.vm.phase === "destroyed" || !needsCloudCleanup(record)) return;
-			const detach = () =>
-				recordCloud(machine, { kind: "detach-on-retirement" }, ctx);
+			const detach = () => recordCloud(machine, { kind: "detach-on-retirement" }, ctx);
 			try {
 				await cloud(machine, record, ctx, async (api) => {
 					// Persist before the network call, while still holding the shared credential lock.
@@ -490,9 +375,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				cloudSerial(async () => {
 					const trimmed = token.trim();
 					if (!/^[A-Za-z0-9_-]{20,200}$/.test(trimmed)) {
-						throw new Error(
-							"Enter the API token from your Hetzner Cloud project's Security settings.",
-						);
+						throw new Error("Enter the API token from your Hetzner Cloud project's Security settings.");
 					}
 					const api = new Cloud(trimmed);
 					await api.checkToken();
@@ -526,28 +409,18 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			setup: ({ machine, plan }, ctx) =>
 				serial(machine, async () => {
 					if (!credentials.value.secret)
-						throw new Error(
-							"Save a Hetzner API token in Global Settings → Hetzner Cloud connection first.",
-						);
+						throw new Error("Save a Hetzner API token in Global Settings → Hetzner Cloud connection first.");
 					const key = await generateKey();
 					let keyToken: string;
 					try {
-						keyToken = await secrets.put(
-							{ thing: machine, value: key.privateKey },
-							ctx,
-						);
+						keyToken = await secrets.put({ thing: machine, value: key.privateKey }, ctx);
 					} finally {
 						key.privateKey.fill(0);
 					}
-					const bootstrapSecret = Buffer.from(
-						randomBytes(32).toString("base64url"),
-					);
+					const bootstrapSecret = Buffer.from(randomBytes(32).toString("base64url"));
 					let bootstrapToken: string;
 					try {
-						bootstrapToken = await secrets.put(
-							{ thing: machine, value: bootstrapSecret },
-							ctx,
-						);
+						bootstrapToken = await secrets.put({ thing: machine, value: bootstrapSecret }, ctx);
 					} finally {
 						bootstrapSecret.fill(0);
 					}
@@ -571,22 +444,13 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			provision: ({ machine }, ctx) =>
 				serial(machine, async () => {
 					const record = await read(machine, ctx);
-					if (!canProvision(record.vm))
-						throw new Error(
-							"This VM cannot be provisioned in its current state.",
-						);
+					if (!canProvision(record.vm)) throw new Error("This VM cannot be provisioned in its current state.");
 					await status(machine, ctx, "provisioning");
 					let mayHaveServer = needsCloudCleanup(record);
 					try {
 						const server = await cloud(machine, record, ctx, async (api) => {
 							const create = (secret?: string) =>
-								api.create(
-									record.vm.cloudName,
-									record.owner,
-									record.plan,
-									record.publicKey,
-									secret,
-								);
+								api.create(record.vm.cloudName, record.owner, record.plan, record.publicKey, secret);
 							return ensureServer(
 								api,
 								record,
@@ -595,18 +459,15 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 										? withSecret(
 												secrets,
 												{ thing: machine, token: record.bootstrapToken },
-												(secret) =>
-													create(Buffer.from(secret).toString("ascii")),
+												(secret) => create(Buffer.from(secret).toString("ascii")),
 												ctx,
 											)
 										: create(),
 								async (transition) => {
 									// Conservatively keep a retry visible if we found a server but its write fails.
-									if (transition.kind !== "create-rejected")
-										mayHaveServer = true;
+									if (transition.kind !== "create-rejected") mayHaveServer = true;
 									await recordCloud(machine, transition, ctx);
-									if (transition.kind === "create-rejected")
-										mayHaveServer = false;
+									if (transition.kind === "create-rejected") mayHaveServer = false;
 								},
 							);
 						});
@@ -616,9 +477,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 								phase: "verify",
 								ip,
 								hardened: server.labels[FIREWALL_LABEL] === FIREWALL_VERSION,
-								detail: record.bootstrapToken
-									? "Waiting for automatic SSH host-key verification."
-									: "",
+								detail: record.bootstrapToken ? "Waiting for automatic SSH host-key verification." : "",
 							}),
 						);
 						if (record.bootstrapToken) autoConnect(machine);
@@ -626,10 +485,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 						await change(machine, ctx, (draft) => {
 							Object.assign(draft.vm, {
 								phase: mayHaveServer ? "error" : "new",
-								detail:
-									error instanceof Error
-										? error.message
-										: "Provisioning failed.",
+								detail: error instanceof Error ? error.message : "Provisioning failed.",
 							});
 						});
 					}
@@ -638,8 +494,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			verify: ({ machine, fingerprint }, ctx) =>
 				serial(machine, async () => {
 					const record = await read(machine, ctx);
-					if (record.vm.phase !== "verify")
-						throw new Error("Provision a VM before verifying its SSH key.");
+					if (record.vm.phase !== "verify") throw new Error("Provision a VM before verifying its SSH key.");
 					const hostKey = await scanVerifiedKey(record.vm.ip, fingerprint);
 					await finishConnection(machine, record, hostKey, ctx);
 					pool.value.bootstraps.get(machine)?.abort();
@@ -649,15 +504,8 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				serial(machine, async () => {
 					const record = await read(machine, ctx);
 					if (record.vm.phase !== "verify" || !record.bootstrapToken)
-						throw new Error(
-							"Automatic verification is not available for this VM. Use the Hetzner console.",
-						);
-					await status(
-						machine,
-						ctx,
-						"verify",
-						"Waiting for automatic SSH host-key verification.",
-					);
+						throw new Error("Automatic verification is not available for this VM. Use the Hetzner console.");
+					await status(machine, ctx, "verify", "Waiting for automatic SSH host-key verification.");
 					autoConnect(machine);
 					return null;
 				}),
@@ -684,9 +532,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				serial(machine, async () => {
 					const record = await read(machine, ctx);
 					if (record.vm.phase !== "ready" || !record.hostKey)
-						throw new Error(
-							"This Hetzner VM is not ready. Open its Settings to provision and verify it.",
-						);
+						throw new Error("This Hetzner VM is not ready. Open its Settings to provision and verify it.");
 					return prepared(machine, record, record.hostKey, ctx);
 				}),
 		};
@@ -699,20 +545,13 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 		},
 		{
 			admit: ({ machine, workspace }, principal, self) => {
-				const no = deny(
-					"Not an agent working here",
-					messages.message("notWorking"),
-				);
+				const no = deny("Not an agent working here", messages.message("notWorking"));
 				const caller = callerOfPrincipal(principal);
 				if (caller.kind !== "agent") return constant(no);
 				const yes = allow({});
 				return self.derive([givesTo(self, workspace, caller)], ([answers]) => {
-					const answer = Object.hasOwn(answers, machine)
-						? answers[machine]
-						: undefined;
-					return answer?.kind === Vm.name && machineAvailable(caller, answer)
-						? yes
-						: no;
+					const answer = Object.hasOwn(answers, machine) ? answers[machine] : undefined;
+					return answer?.kind === Vm.name && machineAvailable(caller, answer) ? yes : no;
 				});
 			},
 		},

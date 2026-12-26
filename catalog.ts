@@ -32,9 +32,7 @@ export function addDecimal(a: string, b: string): string {
 	const [ai, af = ""] = a.split(".");
 	const [bi, bf = ""] = b.split(".");
 	const scale = Math.max(af.length, bf.length);
-	const total = (
-		BigInt(ai + af.padEnd(scale, "0")) + BigInt(bi + bf.padEnd(scale, "0"))
-	)
+	const total = (BigInt(ai + af.padEnd(scale, "0")) + BigInt(bi + bf.padEnd(scale, "0")))
 		.toString()
 		.padStart(scale + 1, "0");
 	if (scale === 0) return total;
@@ -45,9 +43,7 @@ export function addDecimal(a: string, b: string): string {
 function rateOf(rate: Rate | undefined) {
 	const hourly = rate?.price_hourly?.gross;
 	const monthly = rate?.price_monthly?.gross;
-	return hourly && monthly && DECIMAL.test(hourly) && DECIMAL.test(monthly)
-		? { hourly, monthly }
-		: undefined;
+	return hourly && monthly && DECIMAL.test(hourly) && DECIMAL.test(monthly) ? { hourly, monthly } : undefined;
 }
 
 export function buildCatalog(
@@ -59,28 +55,17 @@ export function buildCatalog(
 ): Catalog {
 	const locationIds = new Set(locations.map((location) => location.name));
 	const supported = new Set(
-		images
-			.filter((row) => row.status === "available" && row.name === image)
-			.map((row) => row.architecture),
+		images.filter((row) => row.status === "available" && row.name === image).map((row) => row.architecture),
 	);
-	const ipv4Prices =
-		pricing.primary_ips.find((item) => item.type === "ipv4")?.prices ?? [];
-	const typePrices = new Map(
-		pricing.server_types.map((entry) => [entry.id, entry.prices]),
-	);
+	const ipv4Prices = pricing.primary_ips.find((item) => item.type === "ipv4")?.prices ?? [];
+	const typePrices = new Map(pricing.server_types.map((entry) => [entry.id, entry.prices]));
 	const offers: Offer[] = [];
 	for (const type of types) {
 		if (!supported.has(type.architecture)) continue;
 		for (const location of type.locations ?? []) {
 			if (!locationIds.has(location.name)) continue;
-			const server = rateOf(
-				typePrices
-					.get(type.id)
-					?.find((rate) => rate.location === location.name),
-			);
-			const ipv4 = rateOf(
-				ipv4Prices.find((rate) => rate.location === location.name),
-			);
+			const server = rateOf(typePrices.get(type.id)?.find((rate) => rate.location === location.name));
+			const ipv4 = rateOf(ipv4Prices.find((rate) => rate.location === location.name));
 			// A missing component is not a zero-cost quote.
 			if (!server || !ipv4) continue;
 			const withdrawn = location.deprecation?.unavailable_after;
@@ -92,9 +77,7 @@ export function buildCatalog(
 				cores: type.cores,
 				memory: type.memory,
 				disk: type.disk,
-				available:
-					location.available &&
-					!(withdrawn && Date.parse(withdrawn) <= Date.now()),
+				available: location.available && !(withdrawn && Date.parse(withdrawn) <= Date.now()),
 				server,
 				ipv4,
 				total: {
@@ -110,9 +93,7 @@ export function buildCatalog(
 			.map(({ name, city, country }) => ({ name, city, country }))
 			.sort((a, b) => a.city.localeCompare(b.city)),
 		offers: offers.sort(
-			(a, b) =>
-				Number(a.total.hourly) - Number(b.total.hourly) ||
-				a.serverType.localeCompare(b.serverType),
+			(a, b) => Number(a.total.hourly) - Number(b.total.hourly) || a.serverType.localeCompare(b.serverType),
 		),
 	};
 }

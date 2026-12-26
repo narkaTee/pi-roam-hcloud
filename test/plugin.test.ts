@@ -7,17 +7,16 @@ import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	until,
-	withAbortSignal,
 	Workspace,
+	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { owner, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { Connection, Vm, type VmId } from "../contract.ts";
-import { LABEL } from "../cloud.ts";
-
 import { CatalogQuery } from "../catalog-contract.ts";
+import { LABEL } from "../cloud.ts";
+import { Connection, Vm, type VmId } from "../contract.ts";
 import { catalog, catalogResponse } from "./catalog-fixture.ts";
 
 test("real Pi plugin makes a machine, reconciles a timed-out create, retains a failed delete, and removes the entry after confirmation", async (t) => {
@@ -50,10 +49,7 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 			return until(connection.thing, (id) => id !== "", ctx);
 		}, context);
 		const person = await owner(pi, context);
-		const global = await pi.host.root(
-			async (ctx) => (await ctx.get(Things, {})).pi({}, ctx),
-			context,
-		);
+		const global = await pi.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
 		const client = await pi.client(person, context);
 		let calls = 0;
 		let posts = 0;
@@ -62,8 +58,7 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 		const genericFailure = Promise.withResolvers<void>();
 		const stderr = console.error;
 		t.mock.method(console, "error", (...args: unknown[]) => {
-			if (String(args[0]).includes("best-effort cleanup failed"))
-				genericFailure.resolve();
+			if (String(args[0]).includes("best-effort cleanup failed")) genericFailure.resolve();
 			else stderr(...args);
 		});
 		let checksAfterDelete = 0;
@@ -80,97 +75,74 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 			  }
 			| undefined;
 		const nativeFetch = fetch;
-		t.mock.method(
-			globalThis,
-			"fetch",
-			async (request: RequestInfo | URL, init?: RequestInit) => {
-				const url = new URL(String(request));
-				if (url.hostname !== "api.hetzner.cloud")
-					return nativeFetch(request, init);
-				const auth = new Headers(init?.headers).get("Authorization");
-				calls++;
-				if (auth === `Bearer ${invalidToken}`)
-					return new Response(null, { status: 401 });
-				if (auth === `Bearer ${otherToken}`)
-					return Response.json({ servers: [] });
-				if (init?.method === "POST") {
-					assert.equal(
-						auth,
-						`Bearer ${testedRotation ? rotatedToken : firstToken}`,
-					);
-					posts++;
-					const { name, labels, user_data } = JSON.parse(String(init.body));
-					assert.match(user_data, /RuntimeMaxSec=8min/);
-					assert.ok(
-						!user_data.includes(firstToken) &&
-							!user_data.includes(rotatedToken),
-						"the Hetzner API token never goes to the guest",
-					);
-					assert.ok(labels[LABEL]);
-					server = {
-						id: 41 + posts,
-						name,
-						labels,
-						public_net: { ipv4: { ip: "127.0.0.1" } },
-					};
-					if (posts === 1) throw new Error("Simulated lost create response");
-					return Response.json({ server });
+		t.mock.method(globalThis, "fetch", async (request: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(request));
+			if (url.hostname !== "api.hetzner.cloud") return nativeFetch(request, init);
+			const auth = new Headers(init?.headers).get("Authorization");
+			calls++;
+			if (auth === `Bearer ${invalidToken}`) return new Response(null, { status: 401 });
+			if (auth === `Bearer ${otherToken}`) return Response.json({ servers: [] });
+			if (init?.method === "POST") {
+				assert.equal(auth, `Bearer ${testedRotation ? rotatedToken : firstToken}`);
+				posts++;
+				const { name, labels, user_data } = JSON.parse(String(init.body));
+				assert.match(user_data, /RuntimeMaxSec=8min/);
+				assert.ok(
+					!user_data.includes(firstToken) && !user_data.includes(rotatedToken),
+					"the Hetzner API token never goes to the guest",
+				);
+				assert.ok(labels[LABEL]);
+				server = {
+					id: 41 + posts,
+					name,
+					labels,
+					public_net: { ipv4: { ip: "127.0.0.1" } },
+				};
+				if (posts === 1) throw new Error("Simulated lost create response");
+				return Response.json({ server });
+			}
+			if (init?.method === "DELETE") {
+				assert.equal(auth, `Bearer ${rotatedToken}`, "existing VM cleanup uses the rotated vault token");
+				if (url.pathname === "/v1/servers/44") {
+					genericDeletes++;
+					return new Response(null, { status: 503 });
 				}
-				if (init?.method === "DELETE") {
-					assert.equal(
-						auth,
-						`Bearer ${rotatedToken}`,
-						"existing VM cleanup uses the rotated vault token",
-					);
-					if (url.pathname === "/v1/servers/44") {
-						genericDeletes++;
-						return new Response(null, { status: 503 });
-					}
-					assert.equal(url.pathname, "/v1/servers/42");
-					deletes++;
-					if (deletes === 1) return new Response(null, { status: 503 });
-					return new Response(null, { status: 204 });
-				}
-				if (url.pathname === "/v1/servers/42" && deletes === 2) {
-					if (++checksAfterDelete === 1) {
-						firstDeleteCheck.resolve();
-						await releaseDeleteCheck.promise;
-					} else server = undefined;
-				}
-				const catalogData = catalogResponse(url);
-				if (catalogData) {
-					assert.equal(
-						auth,
-						`Bearer ${testedRotation ? rotatedToken : firstToken}`,
-					);
-					if (url.pathname === "/v1/pricing" && blockPricing) {
-						assert.ok(init?.signal);
-						blockPricing(init.signal);
-						await new Promise<void>((_resolve, reject) => {
-							const signal = init.signal!;
-							signal.addEventListener("abort", () => reject(signal.reason), {
-								once: true,
-							});
+				assert.equal(url.pathname, "/v1/servers/42");
+				deletes++;
+				if (deletes === 1) return new Response(null, { status: 503 });
+				return new Response(null, { status: 204 });
+			}
+			if (url.pathname === "/v1/servers/42" && deletes === 2) {
+				if (++checksAfterDelete === 1) {
+					firstDeleteCheck.resolve();
+					await releaseDeleteCheck.promise;
+				} else server = undefined;
+			}
+			const catalogData = catalogResponse(url);
+			if (catalogData) {
+				assert.equal(auth, `Bearer ${testedRotation ? rotatedToken : firstToken}`);
+				if (url.pathname === "/v1/pricing" && blockPricing) {
+					assert.ok(init?.signal);
+					blockPricing(init.signal);
+					await new Promise<void>((_resolve, reject) => {
+						const signal = init.signal!;
+						signal.addEventListener("abort", () => reject(signal.reason), {
+							once: true,
 						});
-					}
-					return catalogData;
+					});
 				}
-				return url.pathname === "/v1/servers"
-					? Response.json({
-							servers: server
-								? [{ ...server, public_net: { ipv4: { ip: "" } } }]
-								: [],
-						})
-					: server
-						? Response.json({ server })
-						: new Response(null, { status: 404 });
-			},
-		);
+				return catalogData;
+			}
+			return url.pathname === "/v1/servers"
+				? Response.json({
+						servers: server ? [{ ...server, public_net: { ipv4: { ip: "" } } }] : [],
+					})
+				: server
+					? Response.json({ server })
+					: new Response(null, { status: 404 });
+		});
 		await client.root(async (ctx) => {
-			const make = withTicks(
-				await ctx.get(Workspace, { workspace: global }),
-				"make",
-			)!;
+			const make = withTicks(await ctx.get(Workspace, { workspace: global }), "make")!;
 
 			const settings = withTicks(
 				await ctx.get(Connection.contract, {
@@ -180,10 +152,7 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 				"credential",
 			)!;
 			assert.equal(settings.configured.value, false);
-			await assert.rejects(
-				settings.saveToken({ token: invalidToken }, ctx),
-				/HTTP 401/,
-			);
+			await assert.rejects(settings.saveToken({ token: invalidToken }, ctx), /HTTP 401/);
 			assert.equal(settings.configured.value, false);
 			await settings.saveToken({ token: firstToken }, ctx);
 			await until(settings.configured, (configured) => configured, ctx);
@@ -199,35 +168,23 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 				ctx,
 			);
 			assert.equal(calls, initialCalls, "making the machine is non-billable");
-			const vm = withTicks(
-				await ctx.get(Vm.contract, { workspace: global, thing: thing as VmId }),
-				"manage",
-			)!;
+			const vm = withTicks(await ctx.get(Vm.contract, { workspace: global, thing: thing as VmId }), "manage")!;
 			assert.equal(vm.vm.value.phase, "new");
 			await vm.provision(ctx);
 			assert.equal(vm.vm.value.phase, "error");
 			await vm.provision(ctx);
 			assert.equal(vm.vm.value.phase, "error");
-			assert.equal(
-				vm.vm.value.serverId,
-				42,
-				"remember a server even if it has no IP yet",
-			);
+			assert.equal(vm.vm.value.serverId, 42, "remember a server even if it has no IP yet");
 			assert.match(vm.vm.value.detail, /public IPv4/);
 			await vm.provision(ctx);
 			assert.equal(vm.vm.value.phase, "verify");
 			assert.equal(vm.vm.value.ip, "127.0.0.1");
 			assert.equal(posts, 1);
-			await assert.rejects(
-				settings.saveToken({ token: otherToken }, ctx),
-				/replacement token cannot see/,
-			);
+			await assert.rejects(settings.saveToken({ token: otherToken }, ctx), /replacement token cannot see/);
 			const requestStarted = Promise.withResolvers<AbortSignal>();
 			blockPricing = requestStarted.resolve;
 			const cancel = new AbortController();
-			const cancelled = assert.rejects(
-				query.load(withAbortSignal(cancel.signal, ctx)),
-			);
+			const cancelled = assert.rejects(query.load(withAbortSignal(cancel.signal, ctx)));
 			const httpSignal = await requestStarted.promise;
 			const httpAborted = new Promise<void>((resolve) =>
 				httpSignal.addEventListener("abort", () => resolve(), { once: true }),
@@ -246,28 +203,15 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 			blockPricing = undefined;
 			assert.deepEqual(await query.load(ctx), catalog);
 			const nameOf = (target = thing) =>
-				pi.host.root(
-					async (root) =>
-						(await root.get(Things, {})).nameOf({ thing: target }, root),
-					context,
-				);
+				pi.host.root(async (root) => (await root.get(Things, {})).nameOf({ thing: target }, root), context);
 			await assert.rejects(vm.destroy(ctx), /HTTP 503/);
-			await until(
-				vm.vm,
-				(entry) =>
-					entry.phase === "destroying" && entry.detail.includes("HTTP 503"),
-				ctx,
-			);
+			await until(vm.vm, (entry) => entry.phase === "destroying" && entry.detail.includes("HTTP 503"), ctx);
 			assert.equal(await nameOf(), "Build VM");
 			assert.equal(server?.id, 42);
 			const removing = vm.destroy(ctx);
 			try {
 				await firstDeleteCheck.promise;
-				assert.equal(
-					await nameOf(),
-					"Build VM",
-					"DELETE acknowledgement alone is not confirmation",
-				);
+				assert.equal(await nameOf(), "Build VM", "DELETE acknowledgement alone is not confirmation");
 				assert.deepEqual(
 					await query.load(withAbortSignal(AbortSignal.timeout(2000), ctx)),
 					catalog,
@@ -305,23 +249,12 @@ test("real Pi plugin makes a machine, reconciles a timed-out create, retains a f
 			server = undefined;
 			await external.held.destroy(ctx);
 			assert.equal(await nameOf(external.thing), null);
-			assert.equal(
-				deletes,
-				2,
-				"a known server already gone does not get a DELETE request",
-			);
+			assert.equal(deletes, 2, "a known server already gone does not get a DELETE request");
 
 			const detached = await makeVm("Delete through Pi");
-			const move = withTicks(
-				await ctx.get(Workspace, { workspace: global }),
-				"move",
-			)!;
+			const move = withTicks(await ctx.get(Workspace, { workspace: global }), "move")!;
 			await move.removeThing({ thing: detached.thing }, ctx);
-			assert.equal(
-				await nameOf(detached.thing),
-				null,
-				"generic Delete doesn't wait for Hetzner",
-			);
+			assert.equal(await nameOf(detached.thing), null, "generic Delete doesn't wait for Hetzner");
 			await genericFailure.promise;
 			// The detached VM no longer blocks token replacement, even though the instance still exists.
 			await settings.saveToken({ token: otherToken }, ctx);

@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CloudError, LABEL } from "../cloud.ts";
-import {
-	type CloudTransition,
-	ensureServer,
-	removeServer,
-} from "../vm-lifecycle.ts";
+import { type CloudTransition, ensureServer, removeServer } from "../vm-lifecycle.ts";
 import { catalog } from "./catalog-fixture.ts";
 
 const record = {
@@ -66,10 +62,7 @@ test("create intent is saved before the request; a lost response is reconciled w
 		),
 		server,
 	);
-	assert.deepEqual(writes, [
-		{ kind: "create-attempted" },
-		{ kind: "server-identified", id: 42 },
-	]);
+	assert.deepEqual(writes, [{ kind: "create-attempted" }, { kind: "server-identified", id: 42 }]);
 });
 
 test("a definite rejection only clears a first attempt, not a prior ambiguous create", async () => {
@@ -88,9 +81,7 @@ test("a definite rejection only clears a first attempt, not a prior ambiguous cr
 		);
 		assert.deepEqual(
 			writes.map(({ kind }) => kind),
-			createAttempted
-				? ["create-attempted"]
-				: ["create-attempted", "create-rejected"],
+			createAttempted ? ["create-attempted"] : ["create-attempted", "create-rejected"],
 		);
 	}
 });
@@ -98,12 +89,7 @@ test("a definite rejection only clears a first attempt, not a prior ambiguous cr
 test("an identified but missing server is never replaced automatically", async () => {
 	const { writes, track } = history();
 	await assert.rejects(
-		ensureServer(
-			{ get: noResult, find: unexpected, catalog: unexpected },
-			known,
-			unexpected,
-			track,
-		),
+		ensureServer({ get: noResult, find: unexpected, catalog: unexpected }, known, unexpected, track),
 		/no longer lists the server/,
 	);
 	assert.deepEqual(writes, []);
@@ -142,10 +128,7 @@ test("failed confirmation retains a discovered server ID so the next delete can 
 		known,
 		track,
 	);
-	assert.deepEqual(writes, [
-		{ kind: "server-identified", id: 42 },
-		{ kind: "confirmed-gone" },
-	]);
+	assert.deepEqual(writes, [{ kind: "server-identified", id: 42 }, { kind: "confirmed-gone" }]);
 });
 
 test("no match by name after an ambiguous create cannot confirm deletion", async () => {
