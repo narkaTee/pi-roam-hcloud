@@ -21,7 +21,8 @@
 	"scripts": {
 		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
 		"format": "biome check --write .",
-		"test": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=60000 test/*.test.ts",
+		"test": "npm run test:server && npm run test:page",
+		"test:server": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=60000 test/*.test.ts",
 		"test:page": "node --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=60000 --test-force-exit test/*.test.tsx"
 	},
 	"exports": {

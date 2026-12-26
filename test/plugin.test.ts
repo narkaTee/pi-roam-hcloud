@@ -1,275 +1,185 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import {
-	BACKGROUND_CONTEXT as context,
-	until,
-	Workspace,
-	withAbortSignal,
-	withTicks,
-} from "@earendil-works/pi-roam/v1";
-import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { owner, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { until, Workspace, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
 import { CatalogQuery } from "../catalog-contract.ts";
 import { LABEL } from "../cloud.ts";
-import { Connection, Vm, type VmId } from "../contract.ts";
-import { catalog, catalogResponse } from "./catalog-fixture.ts";
+import { catalog } from "./catalog-fixture.ts";
+import { fakeCloud, INVALID, OTHER, ROTATED, TOKEN } from "./hcloud-fixture.ts";
+import { pluginTest } from "./plugin-fixture.ts";
 
-test("real Pi plugin makes a machine, reconciles a timed-out create, retains a failed delete, and removes the entry after confirmation", async (t) => {
-	const scratch = await mkdtemp(join(tmpdir(), "prhc-test-"));
-	const root = fileURLToPath(new URL("../", import.meta.url));
-	const plugin = join(scratch, "plugin");
-	const firstToken = "fake_first_hetzner_project_token";
-	const rotatedToken = "fake_rotated_hetzner_project_token";
-	const otherToken = "fake_other_hetzner_project_token";
-	const invalidToken = "fake_invalid_hetzner_project_token";
-	t.after(() => rm(scratch, { recursive: true, force: true }));
-	for (const file of await readdir(root)) {
-		if (
-			file.endsWith(".ts") ||
-			file.endsWith(".tsx") ||
-			file === "package.json" ||
-			file === "plugin.json" ||
-			file === "README.md"
-		) {
-			await cp(join(root, file), join(plugin, file));
+test("making an entry is non-billable and a lost create response does not cause another POST", async (t) => {
+	const app = await pluginTest(t);
+	const cloud = fakeCloud(t, ({ method, init }, reply) => {
+		if (method !== "POST") return reply();
+		const { user_data, labels } = JSON.parse(String(init.body));
+		assert.match(user_data, /RuntimeMaxSec=8min/);
+		assert.ok(!user_data.includes(TOKEN), "the API token never goes to the guest");
+		assert.ok(labels[LABEL]);
+		const server = reply();
+		assert.ok(server.ok);
+		cloud.servers.get(42)!.public_net.ipv4.ip = "";
+		throw new Error("Simulated lost create response");
+	});
+	await app.asOwner(async (ctx) => {
+		const settings = await app.settings(ctx);
+		await settings.saveToken({ token: TOKEN }, ctx);
+		const initialCalls = cloud.requests.length;
+		const { vm } = await app.makeVm(ctx);
+		assert.equal(cloud.requests.length, initialCalls);
+		assert.equal(vm.vm.value.phase, "new");
+		await vm.provision(ctx);
+		assert.equal(vm.vm.value.phase, "error");
+		await vm.provision(ctx);
+		assert.equal(vm.vm.value.phase, "error");
+		assert.equal(vm.vm.value.serverId, 42, "remember the ID even before the server gets its IP");
+		assert.match(vm.vm.value.detail, /public IPv4/);
+		cloud.servers.get(42)!.public_net.ipv4.ip = "127.0.0.1";
+		await vm.provision(ctx);
+		assert.equal(vm.vm.value.phase, "verify");
+		assert.equal(vm.vm.value.ip, "127.0.0.1");
+		assert.equal(cloud.requests.filter(({ method }) => method === "POST").length, 1);
+	});
+});
+
+test("token rotation rejects a different project, cancels stale catalog reads, and updates VM cleanup", async (t) => {
+	const app = await pluginTest(t);
+	let pricingStarted: ((signal: AbortSignal) => void) | undefined;
+	let expectedToken = TOKEN;
+	fakeCloud(t, ({ token, method, url, init }, reply) => {
+		if (token === INVALID) return new Response(null, { status: 401 });
+		if (token === OTHER) return Response.json({ servers: [] });
+		if (method !== "GET" || url.pathname !== "/v1/servers") assert.equal(token, expectedToken);
+		if (url.pathname !== "/v1/pricing" || !pricingStarted) return reply();
+		const signal = init.signal;
+		assert.ok(signal);
+		signal.throwIfAborted();
+		pricingStarted(signal);
+		return new Promise((_resolve, reject) => {
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		});
+	});
+	await app.asOwner(async (ctx) => {
+		const settings = await app.settings(ctx);
+		assert.equal(settings.configured.value, false);
+		await assert.rejects(settings.saveToken({ token: INVALID }, ctx), /HTTP 401/);
+		assert.equal(settings.configured.value, false);
+		await settings.saveToken({ token: TOKEN }, ctx);
+		await until(settings.configured, (configured) => configured, ctx);
+		const query = await ctx.get(CatalogQuery, {});
+		assert.deepEqual(await query.load(ctx), catalog);
+		const { vm } = await app.makeVm(ctx);
+		await vm.provision(ctx);
+		assert.equal(vm.vm.value.phase, "verify");
+		await assert.rejects(settings.saveToken({ token: OTHER }, ctx), /replacement token cannot see/);
+
+		const started = Promise.withResolvers<AbortSignal>();
+		pricingStarted = started.resolve;
+		const cancel = new AbortController();
+		const cancelled = assert.rejects(query.load(withAbortSignal(cancel.signal, ctx)));
+		const cancelledSignal = await started.promise;
+		const httpAborted = new Promise<void>((resolve) =>
+			cancelledSignal.addEventListener("abort", () => resolve(), { once: true, signal: t.signal }),
+		);
+		cancel.abort();
+		await Promise.all([cancelled, httpAborted]);
+
+		const oldStarted = Promise.withResolvers<AbortSignal>();
+		pricingStarted = oldStarted.resolve;
+		const oldRead = assert.rejects(query.load(ctx), /token changed/);
+		const oldSignal = await oldStarted.promise;
+		await settings.saveToken({ token: ROTATED }, ctx);
+		expectedToken = ROTATED;
+		await oldRead;
+		assert.ok(oldSignal.aborted);
+		pricingStarted = undefined;
+		assert.deepEqual(await query.load(ctx), catalog);
+		await vm.destroy(ctx);
+	});
+});
+
+test("Destroy retains the entry until Hetzner confirms deletion without blocking catalog reads", async (t) => {
+	const app = await pluginTest(t);
+	let deletes = 0;
+	let checks = 0;
+	const checking = Promise.withResolvers<void>();
+	const releaseCheck = Promise.withResolvers<void>();
+	const cloud = fakeCloud(t, async ({ method, url }, reply) => {
+		if (url.pathname !== "/v1/servers/42") return reply();
+		if (method === "DELETE") return new Response(null, { status: ++deletes === 1 ? 503 : 204 });
+		if (deletes === 2) {
+			if (++checks === 1) {
+				checking.resolve();
+				await releaseCheck.promise;
+			} else cloud.servers.delete(42);
 		}
-	}
-	await symlink(join(root, "node_modules"), join(plugin, "node_modules"));
-	const pi = await testServer({ plugins: [plugin] }, context);
-	try {
-		const connectionThing = await pi.host.root(async (ctx) => {
-			const vault = await ctx.get(OneThing, { kind: FileVaultKind.name });
-			await until(vault.thing, (id) => id !== "", ctx);
-			const connection = await ctx.get(OneThing, { kind: Connection.name });
-			return until(connection.thing, (id) => id !== "", ctx);
-		}, context);
-		const person = await owner(pi, context);
-		const global = await pi.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-		const client = await pi.client(person, context);
-		let calls = 0;
-		let posts = 0;
-		let deletes = 0;
-		let genericDeletes = 0;
-		const genericFailure = Promise.withResolvers<void>();
-		const stderr = console.error;
-		t.mock.method(console, "error", (...args: unknown[]) => {
-			if (String(args[0]).includes("best-effort cleanup failed")) genericFailure.resolve();
-			else stderr(...args);
-		});
-		let checksAfterDelete = 0;
-		const firstDeleteCheck = Promise.withResolvers<void>();
-		const releaseDeleteCheck = Promise.withResolvers<void>();
-		let testedRotation = false;
-		let blockPricing: ((signal: AbortSignal) => void) | undefined;
-		let server:
-			| {
-					id: number;
-					name: string;
-					labels: Record<string, string>;
-					public_net: { ipv4: { ip: string } };
-			  }
-			| undefined;
-		const nativeFetch = fetch;
-		t.mock.method(globalThis, "fetch", async (request: RequestInfo | URL, init?: RequestInit) => {
-			const url = new URL(String(request));
-			if (url.hostname !== "api.hetzner.cloud") return nativeFetch(request, init);
-			const auth = new Headers(init?.headers).get("Authorization");
-			calls++;
-			if (auth === `Bearer ${invalidToken}`) return new Response(null, { status: 401 });
-			if (auth === `Bearer ${otherToken}`) return Response.json({ servers: [] });
-			if (init?.method === "POST") {
-				assert.equal(auth, `Bearer ${testedRotation ? rotatedToken : firstToken}`);
-				posts++;
-				const { name, labels, user_data } = JSON.parse(String(init.body));
-				assert.match(user_data, /RuntimeMaxSec=8min/);
-				assert.ok(
-					!user_data.includes(firstToken) && !user_data.includes(rotatedToken),
-					"the Hetzner API token never goes to the guest",
-				);
-				assert.ok(labels[LABEL]);
-				server = {
-					id: 41 + posts,
-					name,
-					labels,
-					public_net: { ipv4: { ip: "127.0.0.1" } },
-				};
-				if (posts === 1) throw new Error("Simulated lost create response");
-				return Response.json({ server });
-			}
-			if (init?.method === "DELETE") {
-				assert.equal(auth, `Bearer ${rotatedToken}`, "existing VM cleanup uses the rotated vault token");
-				if (url.pathname === "/v1/servers/44") {
-					genericDeletes++;
-					return new Response(null, { status: 503 });
-				}
-				assert.equal(url.pathname, "/v1/servers/42");
-				deletes++;
-				if (deletes === 1) return new Response(null, { status: 503 });
-				return new Response(null, { status: 204 });
-			}
-			if (url.pathname === "/v1/servers/42" && deletes === 2) {
-				if (++checksAfterDelete === 1) {
-					firstDeleteCheck.resolve();
-					await releaseDeleteCheck.promise;
-				} else server = undefined;
-			}
-			const catalogData = catalogResponse(url);
-			if (catalogData) {
-				assert.equal(auth, `Bearer ${testedRotation ? rotatedToken : firstToken}`);
-				if (url.pathname === "/v1/pricing" && blockPricing) {
-					assert.ok(init?.signal);
-					blockPricing(init.signal);
-					await new Promise<void>((_resolve, reject) => {
-						const signal = init.signal!;
-						signal.addEventListener("abort", () => reject(signal.reason), {
-							once: true,
-						});
-					});
-				}
-				return catalogData;
-			}
-			return url.pathname === "/v1/servers"
-				? Response.json({
-						servers: server ? [{ ...server, public_net: { ipv4: { ip: "" } } }] : [],
-					})
-				: server
-					? Response.json({ server })
-					: new Response(null, { status: 404 });
-		});
-		await client.root(async (ctx) => {
-			const make = withTicks(await ctx.get(Workspace, { workspace: global }), "make")!;
+		return reply();
+	});
+	await app.asOwner(async (ctx) => {
+		await (await app.settings(ctx)).saveToken({ token: TOKEN }, ctx);
+		const { thing, vm } = await app.makeVm(ctx);
+		await vm.provision(ctx);
+		await assert.rejects(vm.destroy(ctx), /HTTP 503/);
+		await until(vm.vm, (row) => row.phase === "destroying" && row.detail.includes("HTTP 503"), ctx);
+		assert.equal(await app.nameOf(thing), "Build VM");
+		assert.ok(cloud.servers.has(42));
 
-			const settings = withTicks(
-				await ctx.get(Connection.contract, {
-					workspace: global,
-					thing: connectionThing,
-				}),
-				"credential",
-			)!;
-			assert.equal(settings.configured.value, false);
-			await assert.rejects(settings.saveToken({ token: invalidToken }, ctx), /HTTP 401/);
-			assert.equal(settings.configured.value, false);
-			await settings.saveToken({ token: firstToken }, ctx);
-			await until(settings.configured, (configured) => configured, ctx);
+		const removing = vm.destroy(ctx);
+		try {
+			await Promise.race([checking.promise, removing.then(() => assert.fail("Destroy returned before checking"))]);
+			assert.equal(await app.nameOf(thing), "Build VM");
 			const query = await ctx.get(CatalogQuery, {});
-			assert.deepEqual(await query.load(ctx), catalog);
-			const initialCalls = calls;
-			const { thing } = await make.makeThing(
-				{
-					kind: Vm.name,
-					name: "Build VM",
-					input: { location: "fsn1", serverType: "cx23" },
-				},
-				ctx,
-			);
-			assert.equal(calls, initialCalls, "making the machine is non-billable");
-			const vm = withTicks(await ctx.get(Vm.contract, { workspace: global, thing: thing as VmId }), "manage")!;
-			assert.equal(vm.vm.value.phase, "new");
-			await vm.provision(ctx);
-			assert.equal(vm.vm.value.phase, "error");
-			await vm.provision(ctx);
-			assert.equal(vm.vm.value.phase, "error");
-			assert.equal(vm.vm.value.serverId, 42, "remember a server even if it has no IP yet");
-			assert.match(vm.vm.value.detail, /public IPv4/);
-			await vm.provision(ctx);
-			assert.equal(vm.vm.value.phase, "verify");
-			assert.equal(vm.vm.value.ip, "127.0.0.1");
-			assert.equal(posts, 1);
-			await assert.rejects(settings.saveToken({ token: otherToken }, ctx), /replacement token cannot see/);
-			const requestStarted = Promise.withResolvers<AbortSignal>();
-			blockPricing = requestStarted.resolve;
-			const cancel = new AbortController();
-			const cancelled = assert.rejects(query.load(withAbortSignal(cancel.signal, ctx)));
-			const httpSignal = await requestStarted.promise;
-			const httpAborted = new Promise<void>((resolve) =>
-				httpSignal.addEventListener("abort", () => resolve(), { once: true }),
-			);
-			cancel.abort();
-			await Promise.all([cancelled, httpAborted]);
+			assert.deepEqual(await query.load(withAbortSignal(AbortSignal.timeout(2000), ctx)), catalog);
+		} finally {
+			releaseCheck.resolve();
+			await removing;
+		}
+		assert.equal(checks, 2);
+		assert.equal(await app.nameOf(thing), null);
+	});
+});
 
-			const oldRequestStarted = Promise.withResolvers<AbortSignal>();
-			blockPricing = oldRequestStarted.resolve;
-			const oldRead = assert.rejects(query.load(ctx), /token changed/);
-			const oldSignal = await oldRequestStarted.promise;
-			await settings.saveToken({ token: rotatedToken }, ctx);
-			testedRotation = true;
-			await oldRead;
-			assert.ok(oldSignal.aborted);
-			blockPricing = undefined;
-			assert.deepEqual(await query.load(ctx), catalog);
-			const nameOf = (target = thing) =>
-				pi.host.root(async (root) => (await root.get(Things, {})).nameOf({ thing: target }, root), context);
-			await assert.rejects(vm.destroy(ctx), /HTTP 503/);
-			await until(vm.vm, (entry) => entry.phase === "destroying" && entry.detail.includes("HTTP 503"), ctx);
-			assert.equal(await nameOf(), "Build VM");
-			assert.equal(server?.id, 42);
-			const removing = vm.destroy(ctx);
-			try {
-				await firstDeleteCheck.promise;
-				assert.equal(await nameOf(), "Build VM", "DELETE acknowledgement alone is not confirmation");
-				assert.deepEqual(
-					await query.load(withAbortSignal(AbortSignal.timeout(2000), ctx)),
-					catalog,
-					"catalog does not wait for deletion",
-				);
-				assert.equal(await nameOf(), "Build VM");
-			} finally {
-				releaseDeleteCheck.resolve();
-				await removing;
-			}
-			assert.equal(checksAfterDelete, 2);
-			assert.equal(server, undefined);
-			assert.equal(await nameOf(), null);
-			const makeVm = async (name: string) => {
-				const { thing } = await make.makeThing(
-					{
-						kind: Vm.name,
-						name,
-						input: { location: "fsn1", serverType: "cx23" },
-					},
-					ctx,
-				);
-				const held = withTicks(
-					await ctx.get(Vm.contract, {
-						workspace: global,
-						thing: thing as VmId,
-					}),
-					"manage",
-				)!;
-				await held.provision(ctx);
-				assert.equal(held.vm.value.phase, "verify");
-				return { thing, held };
-			};
-			const external = await makeVm("Already gone");
-			server = undefined;
-			await external.held.destroy(ctx);
-			assert.equal(await nameOf(external.thing), null);
-			assert.equal(deletes, 2, "a known server already gone does not get a DELETE request");
+test("Destroy removes an entry whose server is already gone without sending DELETE", async (t) => {
+	const app = await pluginTest(t);
+	const cloud = fakeCloud(t);
+	await app.asOwner(async (ctx) => {
+		await (await app.settings(ctx)).saveToken({ token: TOKEN }, ctx);
+		const { thing, vm } = await app.makeVm(ctx);
+		await vm.provision(ctx);
+		assert.ok(cloud.servers.delete(42));
+		await vm.destroy(ctx);
+		assert.equal(await app.nameOf(thing), null);
+		assert.equal(
+			cloud.requests.some(({ method }) => method === "DELETE"),
+			false,
+		);
+	});
+});
 
-			const detached = await makeVm("Delete through Pi");
-			const move = withTicks(await ctx.get(Workspace, { workspace: global }), "move")!;
-			await move.removeThing({ thing: detached.thing }, ctx);
-			assert.equal(await nameOf(detached.thing), null, "generic Delete doesn't wait for Hetzner");
-			await genericFailure.promise;
-			// The detached VM no longer blocks token replacement, even though the instance still exists.
-			await settings.saveToken({ token: otherToken }, ctx);
-			await new Promise((resolve) => setTimeout(resolve, 1200));
-			assert.equal(genericDeletes, 1);
-			assert.equal(
-				(server as { id: number } | undefined)?.id,
-				44,
-				"generic cleanup failure does not imply cloud deletion",
-			);
-		}, context);
-	} catch (error) {
-		if (pi.errors.length) console.error(pi.errors);
-		throw error;
-	} finally {
-		await pi.close(context);
-	}
+test("generic removal tries cloud cleanup once and releases the token rotation guard even on failure", async (t) => {
+	const app = await pluginTest(t);
+	const failed = Promise.withResolvers<void>();
+	const stderr = console.error;
+	t.mock.method(console, "error", (...args: unknown[]) => {
+		if (String(args[0]).includes("best-effort cleanup failed")) failed.resolve();
+		else stderr(...args);
+	});
+	const cloud = fakeCloud(t, ({ method, token }, reply) => {
+		if (method === "DELETE") return new Response(null, { status: 503 });
+		if (token === OTHER) return Response.json({ servers: [] });
+		return reply();
+	});
+	await app.asOwner(async (ctx) => {
+		const settings = await app.settings(ctx);
+		await settings.saveToken({ token: TOKEN }, ctx);
+		const { thing, vm } = await app.makeVm(ctx);
+		await vm.provision(ctx);
+		const move = withTicks(await ctx.get(Workspace, { workspace: app.global }), "move");
+		assert.ok(move);
+		await move.removeThing({ thing }, ctx);
+		assert.equal(await app.nameOf(thing), null);
+		await failed.promise;
+		await settings.saveToken({ token: OTHER }, ctx);
+		assert.ok(cloud.servers.has(42), "local removal does not imply cloud deletion");
+		assert.equal(cloud.requests.filter(({ method }) => method === "DELETE").length, 1);
+	});
 });

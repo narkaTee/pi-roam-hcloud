@@ -32,7 +32,7 @@ afterEach(async () => {
 
 async function opened({ failDelete = false } = {}) {
 	const current = standInValue(vm);
-	const configured = standInValue(false);
+	const configured = standInValue<boolean>(false);
 	page = await pageStandIns(
 		{
 			as: { person: owner, name: "Owner", owner: true },

@@ -30,7 +30,8 @@ Use a workspace that you trust to have shell access to the VM. The API token isn
 npm ci
 npm run check
 npm test
-npm run test:page
 ```
+
+`npm test` runs server and page tests. Use `npm run test:server` or `npm run test:page` to run just one suite. The readiness integration test uses a stand-in guest with the real Pi server and OpenSSH agent. Use the live smoke test to verify SSH commands and worker access on a real VM.
 
 Live smoke test: use a dedicated test project in Hetzner, provision one VM as above, wait for automatic verification, open Files and a terminal, and run `whoami` and `uname -m` in both a terminal and a session tool. Repeat on a CAX plan and check that `uname -m` reports `aarch64`. Confirm that TCP 48229 stops answering as soon as Pi marks the VM ready. Check that SSH still works and that other unsolicited inbound ports are blocked. Destroy the VM and confirm the server and public IP are gone. Automated tests don't use the live API.

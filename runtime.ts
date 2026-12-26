@@ -23,13 +23,13 @@ import {
 import { callerOfPrincipal, givesTo, OneThing, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { machineAvailable, machineGone, reconnectMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { BootstrapTrustError, pullHostKey } from "./bootstrap.ts";
+import { BootstrapTrustError } from "./bootstrap.ts";
 import { Catalog } from "./catalog-contract.ts";
 import { Cloud, FIREWALL_LABEL, FIREWALL_VERSION, publicIp } from "./cloud.ts";
-import { probe } from "./connector.ts";
 import { ApiToken, Connection, canProvision, Fingerprint, messages, Plan, Vm, VmId, VmView } from "./contract.ts";
+import type { GuestConnection } from "./guest.ts";
 import { hcloud } from "./plugin.ts";
-import { type Agent, checkBootstrap, generateKey, openAgent, scanVerifiedKey, stopBootstrap } from "./ssh.ts";
+import { type Agent, generateKey, openAgent } from "./ssh.ts";
 import { Target, Targets } from "./targets-contract.ts";
 
 import { type CloudTransition, ensureServer, needsCloudCleanup, removeServer } from "./vm-lifecycle.ts";
@@ -103,7 +103,7 @@ export const Runtime = hcloud.local("runtime", {
 	},
 });
 
-export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
+export function serveRuntime(host: FacetHost<PiRoamPrincipal>, guest: GuestConnection): void {
 	host.serve(Runtime, (_params, self) => {
 		const records = self.document(Records);
 		const server = self.registry(ServerRuntime);
@@ -242,13 +242,12 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 			await closeAgent(machine);
 			try {
 				const target = await prepared(machine, record, hostKey, ctx);
-				await checkBootstrap(target);
-				await probe(target, ctx);
+				await guest.check(target, ctx);
 				if (record.vm.hardened && record.bootstrapToken) {
 					await withSecret(
 						secrets,
 						{ thing: machine, token: record.bootstrapToken },
-						(secret) => stopBootstrap(target, record.vm.serverId, hostKey, secret),
+						(secret) => guest.stopBootstrap(target, record.vm.serverId, hostKey, secret),
 						ctx,
 					);
 				}
@@ -282,7 +281,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 							hostKey = await withSecret(
 								secrets,
 								{ thing: machine, token: record.bootstrapToken },
-								(key) => pullHostKey(record.vm.ip, record.vm.serverId, key, controller.signal),
+								(key) => guest.pullHostKey(record.vm.ip, record.vm.serverId, key, controller.signal),
 								ctx,
 							);
 						} catch (error) {
@@ -495,7 +494,7 @@ export function serveRuntime(host: FacetHost<PiRoamPrincipal>): void {
 				serial(machine, async () => {
 					const record = await read(machine, ctx);
 					if (record.vm.phase !== "verify") throw new Error("Provision a VM before verifying its SSH key.");
-					const hostKey = await scanVerifiedKey(record.vm.ip, fingerprint);
+					const hostKey = await guest.scanVerifiedKey(record.vm.ip, fingerprint);
 					await finishConnection(machine, record, hostKey, ctx);
 					pool.value.bootstraps.get(machine)?.abort();
 					return null;
